@@ -604,6 +604,9 @@ if uploaded_file is not None:
         delivered_orders = len(filtered_df[filtered_df['Current Status'].isin(['DELIVERED', 'PARTIALLY_DELIVERED'])])
         unique_customers = filtered_df['Receiver Code'].nunique()
         
+        # Initialize rfm_df to avoid scope issues
+        rfm_df = pd.DataFrame()
+        
         if delivered_orders < 10:
             st.info(f"📊 **RFM Analysis requires at least 10 delivered orders**. Current delivered orders: {delivered_orders}. Upload more data or adjust filters.")
         elif unique_customers < 5:
