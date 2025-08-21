@@ -47,6 +47,48 @@ def load_and_process_data(uploaded_file):
         st.error(f"Error loading data: {str(e)}")
         return None
 
+@st.cache_data
+def load_address_data(address_file):
+    """Load and process the address book CSV file"""
+    try:
+        df = pd.read_csv(address_file)
+        
+        # Clean and standardize the address data
+        if 'code' in df.columns:
+            df['code'] = df['code'].astype(str).str.strip()
+        
+        return df
+    except Exception as e:
+        st.error(f"Error loading address data: {str(e)}")
+        return None
+
+def merge_with_address_data(deliveries_df, address_df):
+    """Merge deliveries data with address book data"""
+    try:
+        if address_df is not None and not address_df.empty:
+            # Try to match Receiver Code with code column
+            merged_df = deliveries_df.merge(
+                address_df[['code', 'name', 'location.address', 'location.city', 'location.region']],
+                left_on='Receiver Code',
+                right_on='code',
+                how='left'
+            )
+            
+            # Add customer information columns
+            merged_df['Customer_Name'] = merged_df['name']
+            merged_df['Customer_Address'] = merged_df['location.address']
+            merged_df['Customer_Region'] = merged_df['location.region']
+            
+            # Update city information if available from address book
+            merged_df['Enhanced_City'] = merged_df['location.city'].fillna(merged_df['Delivery City'])
+            
+            return merged_df
+        else:
+            return deliveries_df
+    except Exception as e:
+        st.warning(f"Could not merge address data: {str(e)}")
+        return deliveries_df
+
 def calculate_rfm_analysis(df):
     """Calculate RFM analysis for customers"""
     try:
@@ -76,14 +118,23 @@ def calculate_rfm_analysis(df):
             # Monetary: Total weight delivered (using weight as monetary proxy)
             monetary = customer_data['Weight'].sum()
             
+            # Get enhanced customer information if available
+            customer_name = customer_data['Customer_Name'].iloc[0] if 'Customer_Name' in customer_data.columns else receiver
+            customer_city = customer_data['Enhanced_City'].iloc[0] if 'Enhanced_City' in customer_data.columns else customer_data['Delivery City'].iloc[0]
+            customer_region = customer_data['Customer_Region'].iloc[0] if 'Customer_Region' in customer_data.columns else 'Unknown'
+            
             rfm_data.append({
                 'Receiver Code': receiver,
-                'City': customer_data['Delivery City'].iloc[0],
+                'Customer Name': customer_name,
+                'City': customer_city,
+                'Region': customer_region,
                 'Business Type': customer_data['Business Type'].iloc[0],
                 'Recency': recency,
                 'Frequency': frequency,
                 'Monetary': monetary,
-                'Last Delivery': last_delivery
+                'Last Delivery': last_delivery,
+                'Total Pieces': customer_data['Actual Delivered QTY'].sum(),
+                'Return Rate': (customer_data['Rejected QTY'].sum() / customer_data['No of Pieces'].sum() * 100) if customer_data['No of Pieces'].sum() > 0 else 0
             })
         
         rfm_df = pd.DataFrame(rfm_data)
@@ -162,10 +213,12 @@ def create_filters(df):
             max_value=max_date
         )
         
-        if len(date_range) == 2:
+        if isinstance(date_range, tuple) and len(date_range) == 2:
             start_date, end_date = date_range
+        elif hasattr(date_range, '__len__') and len(date_range) >= 1:
+            start_date = end_date = date_range[0] if len(date_range) > 0 else min_date
         else:
-            start_date = end_date = date_range[0]
+            start_date = end_date = min_date
     else:
         start_date = end_date = None
     
@@ -227,18 +280,44 @@ def apply_filters(df, filters):
     return filtered_df
 
 # File upload
-st.subheader("📁 Upload Your Logistics Data")
-uploaded_file = st.file_uploader(
-    "Choose a CSV file",
-    type="csv",
-    help="Upload your logistics deliveries CSV file"
-)
+st.subheader("📁 Upload Your Data Files")
+
+col1, col2 = st.columns(2)
+
+with col1:
+    st.write("**Deliveries Data**")
+    uploaded_file = st.file_uploader(
+        "Choose deliveries CSV file",
+        type="csv",
+        help="Upload your logistics deliveries CSV file",
+        key="deliveries"
+    )
+
+with col2:
+    st.write("**Address Book Data (Optional)**")
+    address_file = st.file_uploader(
+        "Choose address book CSV file",
+        type="csv", 
+        help="Upload customer address book for enhanced analysis",
+        key="addresses"
+    )
 
 if uploaded_file is not None:
     # Load data
     df = load_and_process_data(uploaded_file)
     
+    # Load address data if provided
+    address_df = None
+    if address_file is not None:
+        address_df = load_address_data(address_file)
+        if address_df is not None:
+            st.success(f"Address book loaded: {len(address_df)} records")
+    
     if df is not None:
+        # Merge with address data if available
+        if address_df is not None:
+            df = merge_with_address_data(df, address_df)
+            st.info("Deliveries data enhanced with customer information")
         # Data preview section
         st.subheader("📋 Data Preview")
         
@@ -405,8 +484,7 @@ if uploaded_file is not None:
                     color=segment_counts.values,
                     color_continuous_scale='Viridis'
                 )
-                fig_segments.update_layout(height=400, showlegend=False)
-                fig_segments.update_xaxis(tickangle=45)
+                fig_segments.update_layout(height=400, showlegend=False, xaxis_tickangle=45)
                 st.plotly_chart(fig_segments, use_container_width=True)
             
             with col2:
@@ -425,9 +503,16 @@ if uploaded_file is not None:
             
             # RFM table
             st.write("**Top 20 Customers by RFM Score**")
-            rfm_display = rfm_df.sort_values(['R_Score', 'F_Score', 'M_Score'], ascending=False).head(20)
-            rfm_display_cols = ['Receiver Code', 'City', 'Business Type', 'Recency', 'Frequency', 'Monetary', 'Segment']
-            st.dataframe(rfm_display[rfm_display_cols], use_container_width=True)
+            rfm_sorted = rfm_df.sort_values(['R_Score', 'F_Score', 'M_Score'], ascending=False).head(20)
+            
+            if 'Customer Name' in rfm_df.columns:
+                rfm_display_cols = ['Customer Name', 'Receiver Code', 'City', 'Segment', 'RFM_Score', 'Frequency', 'Monetary', 'Recency', 'Return Rate']
+            else:
+                rfm_display_cols = ['Receiver Code', 'City', 'Business Type', 'Segment', 'RFM_Score', 'Frequency', 'Monetary', 'Recency']
+            
+            # Filter columns that actually exist in the dataframe
+            available_cols = [col for col in rfm_display_cols if col in rfm_sorted.columns]
+            st.dataframe(rfm_sorted[available_cols], use_container_width=True)
         else:
             st.info("Unable to perform RFM analysis. Please ensure your data contains delivered orders with delivery dates.")
         
@@ -538,29 +623,44 @@ else:
     
     # Sample data format information
     st.subheader("📋 Expected Data Format")
-    st.write("Your CSV file should contain the following columns:")
     
-    expected_columns = {
-        'Waybill': 'Unique order identifier',
-        'Create Time': 'Order creation timestamp',
-        'Last Update': 'Last update timestamp',
-        'Receiver Code': 'Customer identifier',
-        'Delivery City': 'Destination city',
-        'Current Status': 'Order status (DELIVERED, PLANNED, etc.)',
-        'Direction': 'FORWARD or REVERSE',
-        'SKU': 'Product identifier',
-        'Weight': 'Package weight',
-        'No of Pieces': 'Number of items',
-        'Actual Delivered QTY': 'Quantity delivered',
-        'Delivery Date': 'Actual delivery date',
-        'Rejected QTY': 'Quantity rejected/returned',
-        'Rejection Status': 'Return status',
-        'Rejected Reason': 'Return reason',
-        'Business Type': 'Customer segment (KEY_ACCOUNT, PRE_SALE, etc.)'
-    }
+    col1, col2 = st.columns(2)
     
-    for col, desc in expected_columns.items():
-        st.write(f"• **{col}**: {desc}")
+    with col1:
+        st.write("**Deliveries CSV (Required):**")
+        expected_columns = {
+            'Waybill': 'Unique order identifier',
+            'Create Time': 'Order creation timestamp',
+            'Receiver Code': 'Customer identifier',
+            'Delivery City': 'Destination city',
+            'Current Status': 'Order status (DELIVERED, PLANNED, etc.)',
+            'SKU': 'Product identifier',
+            'Weight': 'Package weight',
+            'No of Pieces': 'Number of items',
+            'Actual Delivered QTY': 'Quantity delivered',
+            'Delivery Date': 'Actual delivery date',
+            'Rejected QTY': 'Quantity rejected/returned',
+            'Business Type': 'Customer segment'
+        }
+        
+        for col, desc in expected_columns.items():
+            st.write(f"• **{col}**: {desc}")
+    
+    with col2:
+        st.write("**Address Book CSV (Optional):**")
+        address_columns = {
+            'code': 'Customer code (matches Receiver Code)',
+            'name': 'Customer name',
+            'location.city': 'Customer city',
+            'location.address': 'Customer address',
+            'location.region': 'Customer region',
+            'type': 'Customer type'
+        }
+        
+        for col, desc in address_columns.items():
+            st.write(f"• **{col}**: {desc}")
+        
+        st.info("💡 The address book enhances RFM analysis by providing customer names and detailed location information.")
 
 # Footer
 st.markdown("---")
