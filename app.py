@@ -15,9 +15,44 @@ st.set_page_config(
     initial_sidebar_state="expanded"
 )
 
+# Translation dictionary for Arabic rejection reasons
+ARABIC_TRANSLATIONS = {
+    'رفض الاستلام بسبب مشكلة في المنتج': 'Product quality issue - receipt refused',
+    'رفض الاستلام بسبب كمية غير مطلوبة': 'Wrong quantity - receipt refused', 
+    'رفض الاستلام بسبب مشاكل في المنتج': 'Product issues - receipt refused',
+    'رفض الاستلام بسبب عدم مطابقة المنتج': 'Product mismatch - receipt refused',
+    'رفض الاستلام بسبب التأخير': 'Delivery delay - receipt refused',
+    'العميل غير قادر على الاستلام في الوقت المحدد': 'Customer unavailable at scheduled time',
+    'العميل غير قادر على الاستلام في الوقت الحالي': 'Customer unavailable currently',
+    'رفض الاستلام بسبب مشكلة في التسليم': 'Delivery issue - receipt refused',
+    'رفض الاستلام بسبب مشكلة في العبوة': 'Packaging issue - receipt refused',
+    'تأخير في توصيل الطلبية عن الموعد المحدد': 'Delayed delivery beyond scheduled time',
+    'اختلاف المر المعلق على القيمة عن المرود للعميل': 'Value discrepancy from customer record',
+    'رفض الاستلام بسبب وجود عيوب على القيمة': 'Receipt refused due to value defects',
+    'رفض الاستلام بسبب اختلاف في السعر للقيمة': 'Price difference for value - receipt refused',
+    'توزيع البضائع مختلفة في القيمة': 'Different goods distribution in value',
+    # Additional common Arabic rejection reasons
+    'العميل لا يريد المنتج': 'Customer does not want the product',
+    'العميل غير متاح لاستلام الطلب': 'Customer not available to receive order',
+    'رفض الاستلام': 'Receipt refused',
+    'المنتج لم يجمع على المستلم': 'Product did not meet customer expectations',
+    'رفض الاستلام بسبب متطلبات مختلفة': 'Receipt refused due to different requirements'
+}
+
 # Main title
 st.title("📦 Logistics Deliveries Analytics Dashboard")
 st.markdown("---")
+
+def translate_arabic_reason(reason):
+    """Translate Arabic rejection reasons to English"""
+    if pd.isna(reason) or reason == '':
+        return reason
+    
+    # Clean the text
+    cleaned_reason = str(reason).strip()
+    
+    # Return translation if available, otherwise return original
+    return ARABIC_TRANSLATIONS.get(cleaned_reason, cleaned_reason)
 
 # Helper functions
 @st.cache_data
@@ -456,8 +491,19 @@ if uploaded_file is not None:
             with col1:
                 st.write("**Top Return Reasons**")
                 if 'Rejected Reason' in returns_df.columns:
-                    return_reasons = returns_df['Rejected Reason'].value_counts().head(10)
-                    st.dataframe(return_reasons.to_frame('Count'), use_container_width=True)
+                    # Apply translation to reasons
+                    returns_df_translated = returns_df.copy()
+                    returns_df_translated['Rejected Reason Translated'] = returns_df_translated['Rejected Reason'].apply(translate_arabic_reason)
+                    
+                    # Check if any translations were applied
+                    has_arabic = any(reason in ARABIC_TRANSLATIONS for reason in returns_df_translated['Rejected Reason'].dropna())
+                    if has_arabic:
+                        st.info("🌐 Arabic rejection reasons have been automatically translated to English")
+                    
+                    return_reasons = returns_df_translated['Rejected Reason Translated'].value_counts().head(10)
+                    return_reasons_df = return_reasons.to_frame('Count')
+                    return_reasons_df.index.name = 'Return Reason'
+                    st.dataframe(return_reasons_df, use_container_width=True)
                 else:
                     st.info("Return reason data not available")
             
@@ -565,6 +611,28 @@ if uploaded_file is not None:
             
             if lost_customers > 0:
                 insights.append(f"💔 **Lost Customers**: {lost_customers} customers appear to be lost. Consider win-back campaigns.")
+        
+        # Return reason insights with translations
+        if not returns_df.empty and 'Rejected Reason' in returns_df.columns:
+            returns_translated = returns_df.copy()
+            returns_translated['Rejected Reason Translated'] = returns_translated['Rejected Reason'].apply(translate_arabic_reason)
+            top_return_reason = returns_translated['Rejected Reason Translated'].value_counts().head(1)
+            
+            if not top_return_reason.empty:
+                reason = top_return_reason.index[0]
+                count = top_return_reason.iloc[0]
+                
+                # Provide specific recommendations based on top return reason
+                if 'product' in reason.lower() or 'quality' in reason.lower():
+                    insights.append(f"🔍 **Product Quality Focus**: Top return reason is '{reason}' ({count} cases). Review product quality control processes.")
+                elif 'quantity' in reason.lower() or 'wrong' in reason.lower():
+                    insights.append(f"📊 **Inventory Accuracy**: Top return reason is '{reason}' ({count} cases). Improve order picking and inventory management.")
+                elif 'unavailable' in reason.lower() or 'customer' in reason.lower():
+                    insights.append(f"📞 **Customer Communication**: Top return reason is '{reason}' ({count} cases). Enhance delivery scheduling and customer notifications.")
+                elif 'delay' in reason.lower():
+                    insights.append(f"⏰ **Delivery Speed**: Top return reason is '{reason}' ({count} cases). Optimize delivery routes and scheduling.")
+                else:
+                    insights.append(f"🎯 **Return Analysis**: Top return reason is '{reason}' ({count} cases). Address this specific issue to reduce returns.")
         
         # Business type insights
         business_performance = filtered_df.groupby('Business Type').agg({
