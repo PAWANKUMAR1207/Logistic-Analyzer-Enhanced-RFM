@@ -373,10 +373,9 @@ def apply_filters(df, filters):
     
     # Apply city filter (case-insensitive)
     if 'All' not in filters['cities']:
-        # Create a case-insensitive filter
-        filtered_df = filtered_df[
-            filtered_df['Delivery City'].str.upper().isin([city.upper() for city in filters['cities']])
-        ]
+        # Create a case-insensitive filter, handling NaN values
+        mask = filtered_df['Delivery City'].notna() & filtered_df['Delivery City'].str.upper().isin([city.upper() for city in filters['cities']])
+        filtered_df = filtered_df[mask]
     
     # Apply status filter
     if 'All' not in filters['statuses']:
@@ -471,6 +470,12 @@ if uploaded_file is not None:
         # Filters
         filters = create_filters(df)
         filtered_df = apply_filters(df, filters)
+        
+        # Check if filtered data is empty
+        if filtered_df.empty:
+            st.error("🚫 **No data matches your current filters**")
+            st.info("Try adjusting your filter settings or uploading data with the selected criteria.")
+            st.stop()
         
         # Update title with filter information and show active filters
         dynamic_title = get_dynamic_title(filters)
@@ -730,7 +735,10 @@ if uploaded_file is not None:
         insights = []
         
         # Delivery performance insights
-        delivery_rate = (len(filtered_df[filtered_df['Current Status'].isin(['DELIVERED', 'PARTIALLY_DELIVERED'])]) / len(filtered_df)) * 100
+        if len(filtered_df) > 0:
+            delivery_rate = (len(filtered_df[filtered_df['Current Status'].isin(['DELIVERED', 'PARTIALLY_DELIVERED'])]) / len(filtered_df)) * 100
+        else:
+            delivery_rate = 0
         if delivery_rate < 85:
             insights.append(f"⚠️ **Delivery Rate Alert**: Current delivery success rate is {delivery_rate:.1f}%. Consider reviewing logistics operations.")
         elif delivery_rate > 95:
