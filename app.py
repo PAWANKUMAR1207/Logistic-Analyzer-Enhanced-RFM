@@ -207,10 +207,22 @@ def calculate_rfm_analysis(df):
         
         rfm_df = pd.DataFrame(rfm_data)
         
-        # Create RFM scores (1-5 scale, 5 being best)
-        rfm_df['R_Score'] = pd.qcut(rfm_df['Recency'].rank(method='first'), 5, labels=[5,4,3,2,1])
-        rfm_df['F_Score'] = pd.qcut(rfm_df['Frequency'].rank(method='first'), 5, labels=[1,2,3,4,5])
-        rfm_df['M_Score'] = pd.qcut(rfm_df['Monetary'].rank(method='first'), 5, labels=[1,2,3,4,5])
+        # Create RFM scores (1-5 scale, 5 being best) with duplicate handling
+        try:
+            rfm_df['R_Score'] = pd.qcut(rfm_df['Recency'].rank(method='first'), 5, labels=[5,4,3,2,1], duplicates='drop')
+        except ValueError:
+            # If still issues with duplicates, use simple ranking
+            rfm_df['R_Score'] = pd.cut(rfm_df['Recency'], bins=5, labels=[5,4,3,2,1], duplicates='drop')
+            
+        try:
+            rfm_df['F_Score'] = pd.qcut(rfm_df['Frequency'].rank(method='first'), 5, labels=[1,2,3,4,5], duplicates='drop')
+        except ValueError:
+            rfm_df['F_Score'] = pd.cut(rfm_df['Frequency'], bins=5, labels=[1,2,3,4,5], duplicates='drop')
+            
+        try:
+            rfm_df['M_Score'] = pd.qcut(rfm_df['Monetary'].rank(method='first'), 5, labels=[1,2,3,4,5], duplicates='drop')
+        except ValueError:
+            rfm_df['M_Score'] = pd.cut(rfm_df['Monetary'], bins=5, labels=[1,2,3,4,5], duplicates='drop')
         
         # Create RFM segment with better business names
         def segment_customers(row):
@@ -507,30 +519,31 @@ if uploaded_file is not None:
         
         st.markdown("---")
         
-        # Orders by City
-        st.subheader("🏙️ Orders by City")
-        city_orders = filtered_df['Delivery City'].value_counts().head(15)
-        
-        if not city_orders.empty:
-            city_df = pd.DataFrame({
-                'City': city_orders.index,
-                'Orders': city_orders.values
-            })
+        # Orders by City (only show if multiple cities or no city filter active)
+        if 'All' in filters.get('cities', ['All']) or len(filters.get('cities', [])) > 1:
+            st.subheader("🏙️ Orders by City")
+            city_orders = filtered_df['Delivery City'].value_counts().head(15)
             
-            fig_city = px.bar(
-                city_df,
-                x='Orders',
-                y='City',
-                orientation='h',
-                title="Top 15 Cities by Order Count",
-                labels={'Orders': 'Number of Orders', 'City': 'City'},
-                color='Orders',
-                color_continuous_scale='Blues'
-            )
-            fig_city.update_layout(height=500, showlegend=False)
-            st.plotly_chart(fig_city, use_container_width=True)
-        else:
-            st.info("No city data available")
+            if not city_orders.empty and len(city_orders) > 1:
+                city_df = pd.DataFrame({
+                    'City': city_orders.index,
+                    'Orders': city_orders.values
+                })
+                
+                fig_city = px.bar(
+                    city_df,
+                    x='Orders',
+                    y='City',
+                    orientation='h',
+                    title="Top 15 Cities by Order Count",
+                    labels={'Orders': 'Number of Orders', 'City': 'City'},
+                    color='Orders',
+                    color_continuous_scale='Blues'
+                )
+                fig_city.update_layout(height=500, showlegend=False)
+                st.plotly_chart(fig_city, use_container_width=True)
+            else:
+                st.info("Only one city in current selection")
         
         # Sales trends over time
         st.subheader("📈 Sales Trends Over Time")
@@ -566,13 +579,19 @@ if uploaded_file is not None:
             st.plotly_chart(fig_pie, use_container_width=True)
         
         with col2:
-            # Bar chart
+            # Bar chart - fix the plotly error
+            status_df = pd.DataFrame({
+                'Status': status_counts.index,
+                'Count': status_counts.values
+            })
+            
             fig_bar = px.bar(
-                x=status_counts.index,
-                y=status_counts.values,
+                status_df,
+                x='Status',
+                y='Count',
                 title="Orders by Status",
-                labels={'x': 'Status', 'y': 'Number of Orders'},
-                color=status_counts.values,
+                labels={'Count': 'Number of Orders', 'Status': 'Status'},
+                color='Count',
                 color_continuous_scale='viridis'
             )
             fig_bar.update_layout(showlegend=False)
@@ -580,52 +599,72 @@ if uploaded_file is not None:
         
         # RFM Analysis
         st.subheader("🎯 RFM Customer Analysis")
-        rfm_df = calculate_rfm_analysis(filtered_df)
         
-        if not rfm_df.empty:
-            col1, col2 = st.columns(2)
-            
-            with col1:
-                # Customer segments
-                segment_counts = rfm_df['Segment'].value_counts()
-                fig_segments = px.pie(
-                    values=segment_counts.values,
-                    names=segment_counts.index,
-                    title="Customer Segments Distribution"
-                )
-                st.plotly_chart(fig_segments, use_container_width=True)
-            
-            with col2:
-                # Top customers by monetary value
-                top_customers = rfm_df.nlargest(10, 'Monetary')[['Customer Name', 'Monetary', 'Frequency', 'Segment']]
-                st.write("**Top 10 Customers by Total Weight**")
-                st.dataframe(top_customers, use_container_width=True)
-            
-            # Segment analysis with explanations
-            st.write("**Customer Segment Summary**")
-            
-            # Add segment explanations
-            with st.expander("📖 What do these customer segments mean?"):
-                st.markdown("""
-                **🏆 VIP Customers**: Order frequently and recently - your most valuable customers  
-                **👥 Regular Customers**: Consistent buyers who order regularly - reliable revenue source  
-                **🌟 Recent New Customers**: Just started ordering - high potential for growth  
-                **💤 Inactive Frequent Customers**: Used to order a lot but haven't recently - need re-engagement  
-                **🆘 Lost Customers**: Haven't ordered recently or frequently - require win-back campaigns  
-                **🔄 Occasional Customers**: Order recently but infrequently - potential to increase frequency  
-                **📈 Developing Customers**: Show potential for growth with the right nurturing
-                """)
-            
-            segment_summary = rfm_df.groupby('Segment').agg({
-                'Receiver Code': 'count',
-                'Monetary': 'mean',
-                'Frequency': 'mean',
-                'Recency': 'mean'
-            }).round(2)
-            segment_summary.columns = ['Customer Count', 'Avg Weight (kg)', 'Avg Orders', 'Days Since Last Order']
-            st.dataframe(segment_summary, use_container_width=True)
+        # Check if we have enough data for RFM analysis
+        delivered_orders = len(filtered_df[filtered_df['Current Status'].isin(['DELIVERED', 'PARTIALLY_DELIVERED'])])
+        unique_customers = filtered_df['Receiver Code'].nunique()
+        
+        if delivered_orders < 10:
+            st.info(f"📊 **RFM Analysis requires at least 10 delivered orders**. Current delivered orders: {delivered_orders}. Upload more data or adjust filters.")
+        elif unique_customers < 5:
+            st.info(f"📊 **RFM Analysis requires at least 5 unique customers**. Current unique customers: {unique_customers}. Upload more data or adjust filters.")
         else:
-            st.info("Not enough delivery data available for RFM analysis")
+            rfm_df = calculate_rfm_analysis(filtered_df)
+            
+            if not rfm_df.empty:
+                col1, col2 = st.columns(2)
+                
+                with col1:
+                    # Customer segments
+                    segment_counts = rfm_df['Segment'].value_counts()
+                    fig_segments = px.pie(
+                        values=segment_counts.values,
+                        names=segment_counts.index,
+                        title="Customer Segments Distribution"
+                    )
+                    st.plotly_chart(fig_segments, use_container_width=True)
+                
+                with col2:
+                    # Top customers by monetary value
+                    top_customers = rfm_df.nlargest(10, 'Monetary')[['Customer Name', 'Monetary', 'Frequency', 'Segment']]
+                    st.write("**Top 10 Customers by Total Weight**")
+                    st.dataframe(top_customers, use_container_width=True)
+                
+                # Segment analysis with explanations
+                st.write("**Customer Segment Summary**")
+                
+                # Add segment explanations
+                with st.expander("📖 What do these customer segments mean?"):
+                    st.markdown("""
+                    **🏆 VIP Customers**: Order frequently and recently - your most valuable customers  
+                    **👥 Regular Customers**: Consistent buyers who order regularly - reliable revenue source  
+                    **🌟 Recent New Customers**: Just started ordering - high potential for growth  
+                    **💤 Inactive Frequent Customers**: Used to order a lot but haven't recently - need re-engagement  
+                    **🆘 Lost Customers**: Haven't ordered recently or frequently - require win-back campaigns  
+                    **🔄 Occasional Customers**: Order recently but infrequently - potential to increase frequency  
+                    **📈 Developing Customers**: Show potential for growth with the right nurturing
+                    """)
+                
+                segment_summary = rfm_df.groupby('Segment').agg({
+                    'Receiver Code': 'count',
+                    'Monetary': 'mean',
+                    'Frequency': 'mean',
+                    'Recency': 'mean'
+                }).round(2)
+                segment_summary.columns = ['Customer Count', 'Avg Weight (kg)', 'Avg Orders', 'Days Since Last Order']
+                st.dataframe(segment_summary, use_container_width=True)
+            else:
+                st.info("RFM analysis could not be completed with current data")
+        
+        # If not enough data, show what's needed
+        if delivered_orders < 10 or unique_customers < 5:
+            st.markdown("""
+            **RFM Analysis Requirements:**
+            - Minimum 10 delivered orders
+            - Minimum 5 unique customers  
+            - Delivery dates must be available
+            - Multiple orders per customer recommended for better insights
+            """)
         
         # Returns Analysis
         st.subheader("↩️ Returns Analysis")
@@ -656,14 +695,24 @@ if uploaded_file is not None:
             with col2:
                 st.write("**Returns by City**")
                 returns_by_city = returns_df.groupby('Delivery City')['Rejected QTY'].sum().sort_values(ascending=False).head(10)
-                fig_returns = px.bar(
-                    x=returns_by_city.values,
-                    y=returns_by_city.index,
-                    orientation='h',
-                    title="Top 10 Cities by Return Quantity",
-                    labels={'x': 'Rejected Quantity', 'y': 'City'}
-                )
-                st.plotly_chart(fig_returns, use_container_width=True)
+                
+                if not returns_by_city.empty:
+                    returns_city_df = pd.DataFrame({
+                        'City': returns_by_city.index,
+                        'Rejected_Quantity': returns_by_city.values
+                    })
+                    
+                    fig_returns = px.bar(
+                        returns_city_df,
+                        x='Rejected_Quantity',
+                        y='City',
+                        orientation='h',
+                        title="Top 10 Cities by Return Quantity",
+                        labels={'Rejected_Quantity': 'Rejected Quantity', 'City': 'City'}
+                    )
+                    st.plotly_chart(fig_returns, use_container_width=True)
+                else:
+                    st.info("No returns by city data available")
         else:
             st.info("No returns found in the selected data")
         
