@@ -213,24 +213,65 @@ def calculate_rfm_analysis(df):
         return pd.DataFrame()
 
 def create_summary_cards(df):
-    """Create summary metric cards"""
-    col1, col2, col3, col4 = st.columns(4)
+    """Create enhanced summary metric cards"""
+    # Calculate key metrics
+    total_orders = df['Waybill'].nunique()
+    delivered_orders = df[df['Current Status'].isin(['DELIVERED', 'PARTIALLY_DELIVERED'])]['Waybill'].nunique()
+    delivery_rate = (delivered_orders / total_orders * 100) if total_orders > 0 else 0
+    
+    total_weight = df['Weight'].sum()
+    total_returns = df['Rejected QTY'].sum()
+    total_pieces = df['No of Pieces'].sum()
+    return_rate = (total_returns / total_pieces * 100) if total_pieces > 0 else 0
+    
+    # Create metrics with better context
+    col1, col2, col3, col4, col5 = st.columns(5)
     
     with col1:
-        total_orders = df['Waybill'].nunique()
-        st.metric("Total Orders", f"{total_orders:,}")
+        st.metric(
+            "Total Orders", 
+            f"{total_orders:,}",
+            help="Total unique waybills/orders in the data"
+        )
     
     with col2:
-        delivered_orders = df[df['Current Status'].isin(['DELIVERED', 'PARTIALLY_DELIVERED'])]['Waybill'].nunique()
-        st.metric("Delivered Orders", f"{delivered_orders:,}")
+        color = "normal"
+        if delivery_rate >= 95:
+            color = "normal"
+        elif delivery_rate < 85:
+            color = "inverse"
+        
+        st.metric(
+            "Delivery Success", 
+            f"{delivery_rate:.1f}%",
+            delta=f"{delivered_orders:,} orders",
+            help="Percentage of orders successfully delivered"
+        )
     
     with col3:
-        unique_skus = df['SKU'].nunique()
-        st.metric("Unique SKUs", f"{unique_skus:,}")
+        st.metric(
+            "Total Weight", 
+            f"{total_weight:,.0f} kg" if total_weight >= 1000 else f"{total_weight:.1f} kg",
+            help="Total weight of all shipments"
+        )
     
     with col4:
+        return_color = "normal" if return_rate <= 5 else "inverse"
+        st.metric(
+            "Return Rate", 
+            f"{return_rate:.1f}%",
+            delta=f"{total_returns:,.0f} items",
+            delta_color=return_color,
+            help="Percentage of items returned/rejected"
+        )
+    
+    with col5:
         cities_served = df['Delivery City'].nunique()
-        st.metric("Cities Served", f"{cities_served:,}")
+        st.metric(
+            "Cities Served", 
+            f"{cities_served:,}",
+            help="Number of unique delivery cities"
+        )
 
 def create_filters(df):
     """Create interactive filters"""
@@ -354,21 +395,42 @@ if uploaded_file is not None:
             df = merge_with_address_data(df, address_df)
             st.info("Deliveries data enhanced with customer information")
         # Data preview section
-        st.subheader("📋 Data Preview")
+        st.subheader("📋 Data Overview")
         
-        col1, col2 = st.columns([2, 1])
+        col1, col2 = st.columns([3, 2])
         
         with col1:
-            st.write("**First 10 rows:**")
-            st.dataframe(df.head(10), use_container_width=True)
+            st.write("**Sample Data (First 5 rows):**")
+            # Show only key columns for preview
+            key_columns = ['Waybill', 'Receiver Code', 'Delivery City', 'Current Status', 'Weight', 'Delivery Date']
+            preview_columns = [col for col in key_columns if col in df.columns]
+            st.dataframe(df[preview_columns].head(5), use_container_width=True)
         
         with col2:
-            st.write("**Summary Statistics:**")
-            numeric_columns = df.select_dtypes(include=[np.number]).columns
-            if len(numeric_columns) > 0:
-                st.dataframe(df[numeric_columns].describe())
-            else:
-                st.write("No numeric columns found for statistics")
+            st.write("**Data Summary:**")
+            
+            # Create clean summary metrics
+            total_records = len(df)
+            date_range = ""
+            if 'Create Time' in df.columns and df['Create Time'].notna().any():
+                min_date = df['Create Time'].min().strftime('%Y-%m-%d')
+                max_date = df['Create Time'].max().strftime('%Y-%m-%d')
+                date_range = f"{min_date} to {max_date}"
+            
+            # Display key metrics in a clean format
+            metrics_data = {
+                "Total Records": f"{total_records:,}",
+                "Unique Orders": f"{df['Waybill'].nunique():,}",
+                "Unique Customers": f"{df['Receiver Code'].nunique():,}",
+                "Cities": f"{df['Delivery City'].nunique()}",
+                "Date Range": date_range if date_range else "Not available"
+            }
+            
+            for metric, value in metrics_data.items():
+                if value != "Not available":
+                    st.metric(metric.replace("_", " "), value)
+                elif metric == "Date Range":
+                    st.text(f"{metric}: {value}")
         
         st.markdown("---")
         
@@ -377,8 +439,25 @@ if uploaded_file is not None:
         filtered_df = apply_filters(df, filters)
         
         # Summary cards
-        st.subheader("📊 Key Metrics")
+        st.subheader("📊 Performance Dashboard")
         create_summary_cards(filtered_df)
+        
+        # Quick status overview
+        st.markdown("### 📈 Quick Status Overview")
+        status_col1, status_col2, status_col3 = st.columns(3)
+        
+        with status_col1:
+            delivered_count = len(filtered_df[filtered_df['Current Status'] == 'DELIVERED'])
+            st.info(f"✅ **Delivered**: {delivered_count:,} orders")
+        
+        with status_col2:
+            planned_count = len(filtered_df[filtered_df['Current Status'] == 'PLANNED'])
+            st.warning(f"📋 **Planned**: {planned_count:,} orders")
+        
+        with status_col3:
+            partial_count = len(filtered_df[filtered_df['Current Status'] == 'PARTIALLY_DELIVERED'])
+            st.error(f"🔄 **Partial**: {partial_count:,} orders") if partial_count > 0 else st.success("🔄 **Partial**: 0 orders")
+        
         st.markdown("---")
         
         # Orders by City
