@@ -38,7 +38,42 @@ ARABIC_TRANSLATIONS = {
     'رفض الاستلام بسبب متطلبات مختلفة': 'Receipt refused due to different requirements'
 }
 
-# Main title
+# Dynamic title based on filters
+def get_dynamic_title(filters=None):
+    base_title = "📦 Logistics Deliveries Analytics Dashboard"
+    
+    if filters is None:
+        return base_title
+    
+    filter_parts = []
+    
+    # Add city filter info
+    if filters.get('cities') and 'All' not in filters['cities']:
+        if len(filters['cities']) == 1:
+            filter_parts.append(f"📍 {filters['cities'][0]}")
+        else:
+            filter_parts.append(f"📍 {len(filters['cities'])} Cities")
+    
+    # Add business type filter info
+    if filters.get('business_types') and 'All' not in filters['business_types']:
+        if len(filters['business_types']) == 1:
+            filter_parts.append(f"🏢 {filters['business_types'][0]}")
+        else:
+            filter_parts.append(f"🏢 {len(filters['business_types'])} Business Types")
+    
+    # Add status filter info
+    if filters.get('statuses') and 'All' not in filters['statuses']:
+        if len(filters['statuses']) == 1:
+            filter_parts.append(f"📋 {filters['statuses'][0]}")
+        else:
+            filter_parts.append(f"📋 {len(filters['statuses'])} Statuses")
+    
+    if filter_parts:
+        return f"{base_title} - {' | '.join(filter_parts)}"
+    else:
+        return base_title
+
+# Initial title
 st.title("📦 Logistics Deliveries Analytics Dashboard")
 st.markdown("---")
 
@@ -418,6 +453,33 @@ if uploaded_file is not None:
         filters = create_filters(df)
         filtered_df = apply_filters(df, filters)
         
+        # Update title with filter information and show active filters
+        dynamic_title = get_dynamic_title(filters)
+        
+        # Show active filters in a nice container
+        active_filters = []
+        if filters.get('cities') and 'All' not in filters['cities']:
+            active_filters.append(f"Cities: {', '.join(filters['cities'][:3])}{'...' if len(filters['cities']) > 3 else ''}")
+        if filters.get('business_types') and 'All' not in filters['business_types']:
+            active_filters.append(f"Business: {', '.join(filters['business_types'][:2])}{'...' if len(filters['business_types']) > 2 else ''}")
+        if filters.get('statuses') and 'All' not in filters['statuses']:
+            active_filters.append(f"Status: {', '.join(filters['statuses'][:2])}{'...' if len(filters['statuses']) > 2 else ''}")
+        if filters.get('date_range') and filters['date_range'][0] and filters['date_range'][1]:
+            start_date, end_date = filters['date_range']
+            active_filters.append(f"Date: {start_date} to {end_date}")
+            
+        if active_filters:
+            st.markdown("---")
+            st.markdown(f"<h1 style='text-align: center; color: #1f77b4;'>{dynamic_title}</h1>", unsafe_allow_html=True)
+            with st.container():
+                st.markdown("""
+                <div style='background-color: #f0f2f6; padding: 10px; border-radius: 10px; margin: 10px 0;'>
+                    <h4 style='margin: 0; color: #0066cc;'>🔍 Active Filters</h4>
+                    <p style='margin: 5px 0; color: #333;'>{}</p>
+                </div>
+                """.format(" | ".join(active_filters)), unsafe_allow_html=True)
+            st.markdown("---")
+        
         # Summary cards
         st.subheader("📊 Performance Dashboard")
         create_summary_cards(filtered_df)
@@ -446,17 +508,27 @@ if uploaded_file is not None:
         # Orders by City
         st.subheader("🏙️ Orders by City")
         city_orders = filtered_df['Delivery City'].value_counts().head(15)
-        fig_city = px.bar(
-            x=city_orders.values,
-            y=city_orders.index,
-            orientation='h',
-            title="Top 15 Cities by Order Count",
-            labels={'x': 'Number of Orders', 'y': 'City'},
-            color=city_orders.values,
-            color_continuous_scale='Blues'
-        )
-        fig_city.update_layout(height=500, showlegend=False)
-        st.plotly_chart(fig_city, use_container_width=True)
+        
+        if not city_orders.empty:
+            city_df = pd.DataFrame({
+                'City': city_orders.index,
+                'Orders': city_orders.values
+            })
+            
+            fig_city = px.bar(
+                city_df,
+                x='Orders',
+                y='City',
+                orientation='h',
+                title="Top 15 Cities by Order Count",
+                labels={'Orders': 'Number of Orders', 'City': 'City'},
+                color='Orders',
+                color_continuous_scale='Blues'
+            )
+            fig_city.update_layout(height=500, showlegend=False)
+            st.plotly_chart(fig_city, use_container_width=True)
+        else:
+            st.info("No city data available")
         
         # Sales trends over time
         st.subheader("📈 Sales Trends Over Time")
