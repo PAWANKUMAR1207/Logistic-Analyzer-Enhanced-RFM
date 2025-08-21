@@ -212,20 +212,22 @@ def calculate_rfm_analysis(df):
         rfm_df['F_Score'] = pd.qcut(rfm_df['Frequency'].rank(method='first'), 5, labels=[1,2,3,4,5])
         rfm_df['M_Score'] = pd.qcut(rfm_df['Monetary'].rank(method='first'), 5, labels=[1,2,3,4,5])
         
-        # Create RFM segment
+        # Create RFM segment with better business names
         def segment_customers(row):
             if row['R_Score'] >= 4 and row['F_Score'] >= 4:
-                return 'Champions'
+                return 'VIP Customers'  # High frequency, recent orders
             elif row['R_Score'] >= 3 and row['F_Score'] >= 3:
-                return 'Loyal Customers'
-            elif row['R_Score'] >= 4:
-                return 'Potential Loyalists'
-            elif row['F_Score'] >= 4:
-                return 'New Customers'
-            elif row['R_Score'] <= 2:
-                return 'At Risk'
+                return 'Regular Customers'  # Consistent, reliable customers
+            elif row['R_Score'] >= 4 and row['F_Score'] <= 2:
+                return 'Recent New Customers'  # New but not frequent yet
+            elif row['F_Score'] >= 4 and row['R_Score'] <= 2:
+                return 'Inactive Frequent Customers'  # Used to order a lot, now quiet
+            elif row['R_Score'] <= 2 and row['F_Score'] <= 2:
+                return 'Lost Customers'  # Haven't ordered recently or frequently
+            elif row['R_Score'] >= 3 and row['F_Score'] <= 2:
+                return 'Occasional Customers'  # Order recently but not often
             else:
-                return 'Needs Attention'
+                return 'Developing Customers'  # Customers with potential to grow
         
         rfm_df['Segment'] = rfm_df.apply(segment_customers, axis=1)
         
@@ -599,15 +601,28 @@ if uploaded_file is not None:
                 st.write("**Top 10 Customers by Total Weight**")
                 st.dataframe(top_customers, use_container_width=True)
             
-            # Segment analysis
+            # Segment analysis with explanations
             st.write("**Customer Segment Summary**")
+            
+            # Add segment explanations
+            with st.expander("📖 What do these customer segments mean?"):
+                st.markdown("""
+                **🏆 VIP Customers**: Order frequently and recently - your most valuable customers  
+                **👥 Regular Customers**: Consistent buyers who order regularly - reliable revenue source  
+                **🌟 Recent New Customers**: Just started ordering - high potential for growth  
+                **💤 Inactive Frequent Customers**: Used to order a lot but haven't recently - need re-engagement  
+                **🆘 Lost Customers**: Haven't ordered recently or frequently - require win-back campaigns  
+                **🔄 Occasional Customers**: Order recently but infrequently - potential to increase frequency  
+                **📈 Developing Customers**: Show potential for growth with the right nurturing
+                """)
+            
             segment_summary = rfm_df.groupby('Segment').agg({
                 'Receiver Code': 'count',
                 'Monetary': 'mean',
                 'Frequency': 'mean',
                 'Recency': 'mean'
             }).round(2)
-            segment_summary.columns = ['Customer Count', 'Avg Monetary (kg)', 'Avg Frequency', 'Avg Recency (days)']
+            segment_summary.columns = ['Customer Count', 'Avg Weight (kg)', 'Avg Orders', 'Days Since Last Order']
             st.dataframe(segment_summary, use_container_width=True)
         else:
             st.info("Not enough delivery data available for RFM analysis")
@@ -670,16 +685,24 @@ if uploaded_file is not None:
             if return_rate > 5:
                 insights.append(f"📉 **High Return Rate**: {return_rate:.1f}% return rate needs attention. Focus on quality control.")
         
-        # RFM insights
+        # RFM insights with improved naming
         if not rfm_df.empty:
-            champions = len(rfm_df[rfm_df['Segment'] == 'Champions'])
-            at_risk = len(rfm_df[rfm_df['Segment'] == 'At Risk'])
+            vip_customers = len(rfm_df[rfm_df['Segment'] == 'VIP Customers'])
+            lost_customers = len(rfm_df[rfm_df['Segment'] == 'Lost Customers'])
+            inactive_frequent = len(rfm_df[rfm_df['Segment'] == 'Inactive Frequent Customers'])
+            recent_new = len(rfm_df[rfm_df['Segment'] == 'Recent New Customers'])
             
-            if champions > 0:
-                insights.append(f"⭐ **Champions**: {champions} high-value customers identified. Maintain excellent service for these customers.")
+            if vip_customers > 0:
+                insights.append(f"⭐ **VIP Customers**: {vip_customers} high-value customers who order frequently. Provide premium service and exclusive offers.")
             
-            if at_risk > 0:
-                insights.append(f"🚨 **At Risk Customers**: {at_risk} customers at risk of churning. Consider targeted retention campaigns.")
+            if lost_customers > 0:
+                insights.append(f"🚨 **Lost Customers**: {lost_customers} customers haven't ordered recently. Launch win-back campaigns immediately.")
+                
+            if inactive_frequent > 0:
+                insights.append(f"💤 **Inactive Frequent Customers**: {inactive_frequent} previously active customers are now quiet. Investigate why and re-engage them.")
+                
+            if recent_new > 0:
+                insights.append(f"🌟 **Recent New Customers**: {recent_new} new customers to nurture. Focus on building loyalty with follow-up service.")
         
         # Return reason insights with translations
         if not returns_df.empty and 'Rejected Reason' in returns_df.columns:
