@@ -321,8 +321,10 @@ def create_filters(df):
         
         if len(date_range) == 2:
             start_date, end_date = date_range
-        else:
+        elif len(date_range) == 1:
             start_date = end_date = date_range[0]
+        else:
+            start_date = end_date = None
     else:
         start_date = end_date = None
     
@@ -369,9 +371,12 @@ def apply_filters(df, filters):
             (filtered_df['Create Time'].dt.date <= end_date)
         ]
     
-    # Apply city filter
+    # Apply city filter (case-insensitive)
     if 'All' not in filters['cities']:
-        filtered_df = filtered_df[filtered_df['Delivery City'].isin(filters['cities'])]
+        # Create a case-insensitive filter
+        filtered_df = filtered_df[
+            filtered_df['Delivery City'].str.upper().isin([city.upper() for city in filters['cities']])
+        ]
     
     # Apply status filter
     if 'All' not in filters['statuses']:
@@ -441,7 +446,7 @@ if uploaded_file is not None:
             # Create clean summary metrics
             total_records = len(df)
             date_range = ""
-            if 'Create Time' in df.columns and df['Create Time'].notna().any():
+            if 'Create Time' in df.columns and not df['Create Time'].isna().all():
                 min_date = df['Create Time'].min().strftime('%Y-%m-%d')
                 max_date = df['Create Time'].max().strftime('%Y-%m-%d')
                 date_range = f"{min_date} to {max_date}"
