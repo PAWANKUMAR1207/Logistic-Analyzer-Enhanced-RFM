@@ -436,7 +436,10 @@ if uploaded_file is not None:
         
         with status_col3:
             partial_count = len(filtered_df[filtered_df['Current Status'] == 'PARTIALLY_DELIVERED'])
-            st.error(f"🔄 **Partial**: {partial_count:,} orders") if partial_count > 0 else st.success("🔄 **Partial**: 0 orders")
+            if partial_count > 0:
+                st.error(f"🔄 **Partial**: {partial_count:,} orders")
+            else:
+                st.success("🔄 **Partial**: 0 orders")
         
         st.markdown("---")
         
