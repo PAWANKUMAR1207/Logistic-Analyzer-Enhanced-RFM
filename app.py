@@ -31,7 +31,6 @@ ARABIC_TRANSLATIONS = {
     'رفض الاستلام بسبب وجود عيوب على القيمة': 'Receipt refused due to value defects',
     'رفض الاستلام بسبب اختلاف في السعر للقيمة': 'Price difference for value - receipt refused',
     'توزيع البضائع مختلفة في القيمة': 'Different goods distribution in value',
-    # Additional common Arabic rejection reasons
     'العميل لا يريد المنتج': 'Customer does not want the product',
     'العميل غير متاح لاستلام الطلب': 'Customer not available to receive order',
     'رفض الاستلام': 'Receipt refused',
@@ -54,7 +53,6 @@ def translate_arabic_reason(reason):
     # Return translation if available, otherwise return original
     return ARABIC_TRANSLATIONS.get(cleaned_reason, cleaned_reason)
 
-# Helper functions
 @st.cache_data
 def load_and_process_data(uploaded_file):
     """Load and process the uploaded CSV file"""
@@ -174,40 +172,29 @@ def calculate_rfm_analysis(df):
         
         rfm_df = pd.DataFrame(rfm_data)
         
-        # Calculate RFM scores (1-5 scale)
+        # Create RFM scores (1-5 scale, 5 being best)
         rfm_df['R_Score'] = pd.qcut(rfm_df['Recency'].rank(method='first'), 5, labels=[5,4,3,2,1])
         rfm_df['F_Score'] = pd.qcut(rfm_df['Frequency'].rank(method='first'), 5, labels=[1,2,3,4,5])
         rfm_df['M_Score'] = pd.qcut(rfm_df['Monetary'].rank(method='first'), 5, labels=[1,2,3,4,5])
         
-        # Convert to numeric
-        rfm_df['R_Score'] = rfm_df['R_Score'].astype(int)
-        rfm_df['F_Score'] = rfm_df['F_Score'].astype(int)
-        rfm_df['M_Score'] = rfm_df['M_Score'].astype(int)
-        
-        # Calculate RFM Score
-        rfm_df['RFM_Score'] = rfm_df['R_Score'].astype(str) + rfm_df['F_Score'].astype(str) + rfm_df['M_Score'].astype(str)
-        
-        # Segment customers
+        # Create RFM segment
         def segment_customers(row):
-            if row['R_Score'] >= 4 and row['F_Score'] >= 4 and row['M_Score'] >= 4:
+            if row['R_Score'] >= 4 and row['F_Score'] >= 4:
                 return 'Champions'
-            elif row['R_Score'] >= 3 and row['F_Score'] >= 3 and row['M_Score'] >= 3:
+            elif row['R_Score'] >= 3 and row['F_Score'] >= 3:
                 return 'Loyal Customers'
-            elif row['R_Score'] >= 3 and row['F_Score'] >= 2:
-                return 'Potential Loyalists'
             elif row['R_Score'] >= 4:
+                return 'Potential Loyalists'
+            elif row['F_Score'] >= 4:
                 return 'New Customers'
-            elif row['R_Score'] >= 2 and row['F_Score'] >= 2:
+            elif row['R_Score'] <= 2:
                 return 'At Risk'
-            elif row['F_Score'] >= 2:
-                return 'Cannot Lose Them'
             else:
-                return 'Lost Customers'
+                return 'Needs Attention'
         
         rfm_df['Segment'] = rfm_df.apply(segment_customers, axis=1)
         
         return rfm_df
-        
     except Exception as e:
         st.error(f"Error in RFM analysis: {str(e)}")
         return pd.DataFrame()
@@ -235,12 +222,6 @@ def create_summary_cards(df):
         )
     
     with col2:
-        color = "normal"
-        if delivery_rate >= 95:
-            color = "normal"
-        elif delivery_rate < 85:
-            color = "inverse"
-        
         st.metric(
             "Delivery Success", 
             f"{delivery_rate:.1f}%",
@@ -274,8 +255,8 @@ def create_summary_cards(df):
         )
 
 def create_filters(df):
-    """Create interactive filters"""
-    st.sidebar.header("🔍 Filters")
+    """Create sidebar filters"""
+    st.sidebar.header("🔍 Filter Options")
     
     # Date range filter
     if 'Create Time' in df.columns and df['Create Time'].notna().any():
@@ -289,12 +270,10 @@ def create_filters(df):
             max_value=max_date
         )
         
-        if isinstance(date_range, tuple) and len(date_range) == 2:
+        if len(date_range) == 2:
             start_date, end_date = date_range
-        elif hasattr(date_range, '__len__') and len(date_range) >= 1:
-            start_date = end_date = date_range[0] if len(date_range) > 0 else min_date
         else:
-            start_date = end_date = min_date
+            start_date = end_date = date_range[0]
     else:
         start_date = end_date = None
     
@@ -309,7 +288,7 @@ def create_filters(df):
     # Status filter
     statuses = ['All'] + sorted(df['Current Status'].dropna().unique().tolist())
     selected_statuses = st.sidebar.multiselect(
-        "Select Status",
+        "Select Delivery Status",
         statuses,
         default=['All']
     )
@@ -330,7 +309,7 @@ def create_filters(df):
     }
 
 def apply_filters(df, filters):
-    """Apply selected filters to the dataframe"""
+    """Apply filters to the dataframe"""
     filtered_df = df.copy()
     
     # Apply date filter
@@ -394,6 +373,7 @@ if uploaded_file is not None:
         if address_df is not None:
             df = merge_with_address_data(df, address_df)
             st.info("Deliveries data enhanced with customer information")
+        
         # Data preview section
         st.subheader("📋 Data Overview")
         
@@ -482,87 +462,84 @@ if uploaded_file is not None:
             daily_orders.columns = ['Date', 'Orders']
             
             fig_trend = px.line(
-                daily_orders,
-                x='Date',
+                daily_orders, 
+                x='Date', 
                 y='Orders',
-                title="Daily Order Trends",
-                labels={'Orders': 'Number of Orders'}
+                title='Daily Order Trends',
+                labels={'Orders': 'Number of Orders', 'Date': 'Date'}
             )
             fig_trend.update_layout(height=400)
             st.plotly_chart(fig_trend, use_container_width=True)
         else:
             st.info("Date information not available for trend analysis")
         
-        # Order Status Breakdown
+        # Delivery status breakdown
+        st.subheader("📊 Delivery Status Breakdown")
+        status_counts = filtered_df['Current Status'].value_counts()
+        
         col1, col2 = st.columns(2)
         
         with col1:
-            st.subheader("📋 Order Status Breakdown")
-            status_counts = filtered_df['Current Status'].value_counts()
-            fig_status = px.pie(
+            # Pie chart
+            fig_pie = px.pie(
                 values=status_counts.values,
                 names=status_counts.index,
-                title="Distribution of Order Status"
+                title="Delivery Status Distribution"
             )
-            fig_status.update_layout(height=400)
-            st.plotly_chart(fig_status, use_container_width=True)
+            st.plotly_chart(fig_pie, use_container_width=True)
         
         with col2:
-            st.subheader("🏢 Business Type Distribution")
-            business_counts = filtered_df['Business Type'].value_counts()
-            fig_business = px.pie(
-                values=business_counts.values,
-                names=business_counts.index,
-                title="Distribution of Business Types"
+            # Bar chart
+            fig_bar = px.bar(
+                x=status_counts.index,
+                y=status_counts.values,
+                title="Orders by Status",
+                labels={'x': 'Status', 'y': 'Number of Orders'},
+                color=status_counts.values,
+                color_continuous_scale='viridis'
             )
-            fig_business.update_layout(height=400)
-            st.plotly_chart(fig_business, use_container_width=True)
+            fig_bar.update_layout(showlegend=False)
+            st.plotly_chart(fig_bar, use_container_width=True)
         
-        # Top performing products and customers
-        st.subheader("🏆 Top Performers")
+        # RFM Analysis
+        st.subheader("🎯 RFM Customer Analysis")
+        rfm_df = calculate_rfm_analysis(filtered_df)
         
-        col1, col2 = st.columns(2)
-        
-        with col1:
-            st.write("**Top 10 Products by Volume**")
-            top_products = filtered_df.groupby('SKU').agg({
-                'Weight': 'sum',
-                'No of Pieces': 'sum',
-                'Waybill': 'nunique'
-            }).sort_values('Weight', ascending=False).head(10)
-            top_products.columns = ['Total Weight', 'Total Pieces', 'Orders']
-            st.dataframe(top_products, use_container_width=True)
-        
-        with col2:
-            st.write("**Top 10 Customers by Volume**")
-            top_customers = filtered_df.groupby('Receiver Code').agg({
-                'Weight': 'sum',
-                'Waybill': 'nunique',
-                'Delivery City': 'first'
-            }).sort_values('Weight', ascending=False).head(10)
-            top_customers.columns = ['Total Weight', 'Orders', 'City']
-            st.dataframe(top_customers, use_container_width=True)
+        if not rfm_df.empty:
+            col1, col2 = st.columns(2)
+            
+            with col1:
+                # Customer segments
+                segment_counts = rfm_df['Segment'].value_counts()
+                fig_segments = px.pie(
+                    values=segment_counts.values,
+                    names=segment_counts.index,
+                    title="Customer Segments Distribution"
+                )
+                st.plotly_chart(fig_segments, use_container_width=True)
+            
+            with col2:
+                # Top customers by monetary value
+                top_customers = rfm_df.nlargest(10, 'Monetary')[['Customer Name', 'Monetary', 'Frequency', 'Segment']]
+                st.write("**Top 10 Customers by Total Weight**")
+                st.dataframe(top_customers, use_container_width=True)
+            
+            # Segment analysis
+            st.write("**Customer Segment Summary**")
+            segment_summary = rfm_df.groupby('Segment').agg({
+                'Receiver Code': 'count',
+                'Monetary': 'mean',
+                'Frequency': 'mean',
+                'Recency': 'mean'
+            }).round(2)
+            segment_summary.columns = ['Customer Count', 'Avg Monetary (kg)', 'Avg Frequency', 'Avg Recency (days)']
+            st.dataframe(segment_summary, use_container_width=True)
+        else:
+            st.info("Not enough delivery data available for RFM analysis")
         
         # Returns Analysis
         st.subheader("↩️ Returns Analysis")
-        
-        returns_df = filtered_df[filtered_df['Rejected QTY'] > 0].copy()
-        
-        col1, col2, col3 = st.columns(3)
-        
-        with col1:
-            total_items = filtered_df['No of Pieces'].sum()
-            total_returns = filtered_df['Rejected QTY'].sum()
-            return_rate = (total_returns / total_items * 100) if total_items > 0 else 0
-            st.metric("Return Rate", f"{return_rate:.2f}%")
-        
-        with col2:
-            total_return_orders = len(returns_df['Waybill'].unique()) if not returns_df.empty else 0
-            st.metric("Orders with Returns", f"{total_return_orders:,}")
-        
-        with col3:
-            avg_return_qty = returns_df['Rejected QTY'].mean() if not returns_df.empty else 0
-            st.metric("Avg Return Quantity", f"{avg_return_qty:.2f}")
+        returns_df = filtered_df[filtered_df['Rejected QTY'] > 0]
         
         if not returns_df.empty:
             col1, col2 = st.columns(2)
@@ -589,107 +566,45 @@ if uploaded_file is not None:
             with col2:
                 st.write("**Returns by City**")
                 returns_by_city = returns_df.groupby('Delivery City')['Rejected QTY'].sum().sort_values(ascending=False).head(10)
-                st.dataframe(returns_by_city.to_frame('Total Returns'), use_container_width=True)
-        
-        # RFM Analysis
-        st.subheader("🎯 RFM Customer Analysis")
-        
-        rfm_df = calculate_rfm_analysis(filtered_df)
-        
-        if not rfm_df.empty:
-            col1, col2 = st.columns(2)
-            
-            with col1:
-                st.write("**Customer Segments Distribution**")
-                segment_counts = rfm_df['Segment'].value_counts()
-                fig_segments = px.bar(
-                    x=segment_counts.index,
-                    y=segment_counts.values,
-                    title="Customer Segments",
-                    color=segment_counts.values,
-                    color_continuous_scale='Viridis'
+                fig_returns = px.bar(
+                    x=returns_by_city.values,
+                    y=returns_by_city.index,
+                    orientation='h',
+                    title="Top 10 Cities by Return Quantity",
+                    labels={'x': 'Rejected Quantity', 'y': 'City'}
                 )
-                fig_segments.update_layout(height=400, showlegend=False, xaxis_tickangle=45)
-                st.plotly_chart(fig_segments, use_container_width=True)
-            
-            with col2:
-                st.write("**RFM Scatter Plot**")
-                fig_rfm = px.scatter(
-                    rfm_df,
-                    x='Frequency',
-                    y='Monetary',
-                    size='Recency',
-                    color='Segment',
-                    hover_data=['Receiver Code', 'City'],
-                    title="RFM Analysis - Frequency vs Monetary Value"
-                )
-                fig_rfm.update_layout(height=400)
-                st.plotly_chart(fig_rfm, use_container_width=True)
-            
-            # RFM table
-            st.write("**Top 20 Customers by RFM Score**")
-            rfm_sorted = rfm_df.sort_values(['R_Score', 'F_Score', 'M_Score'], ascending=False).head(20)
-            
-            if 'Customer Name' in rfm_df.columns:
-                rfm_display_cols = ['Customer Name', 'Receiver Code', 'City', 'Segment', 'RFM_Score', 'Frequency', 'Monetary', 'Recency', 'Return Rate']
-            else:
-                rfm_display_cols = ['Receiver Code', 'City', 'Business Type', 'Segment', 'RFM_Score', 'Frequency', 'Monetary', 'Recency']
-            
-            # Filter columns that actually exist in the dataframe
-            available_cols = [col for col in rfm_display_cols if col in rfm_sorted.columns]
-            st.dataframe(rfm_sorted[available_cols], use_container_width=True)
+                st.plotly_chart(fig_returns, use_container_width=True)
         else:
-            st.info("Unable to perform RFM analysis. Please ensure your data contains delivered orders with delivery dates.")
+            st.info("No returns found in the selected data")
         
-        # Actionable Insights
-        st.subheader("💡 Actionable Insights & Recommendations")
+        # Business Insights
+        st.subheader("💡 Business Insights & Recommendations")
         
         insights = []
         
         # Delivery performance insights
-        delivered_rate = (filtered_df['Current Status'].isin(['DELIVERED', 'PARTIALLY_DELIVERED']).sum() / len(filtered_df)) * 100
-        if delivered_rate < 85:
-            insights.append(f"⚠️ **Delivery Performance**: Current delivery rate is {delivered_rate:.1f}%. Consider investigating delivery bottlenecks.")
+        delivery_rate = (len(filtered_df[filtered_df['Current Status'].isin(['DELIVERED', 'PARTIALLY_DELIVERED'])]) / len(filtered_df)) * 100
+        if delivery_rate < 85:
+            insights.append(f"⚠️ **Delivery Rate Alert**: Current delivery success rate is {delivery_rate:.1f}%. Consider reviewing logistics operations.")
+        elif delivery_rate > 95:
+            insights.append(f"🎉 **Excellent Performance**: Delivery success rate of {delivery_rate:.1f}% is outstanding!")
         
-        # City performance insights
-        city_performance = filtered_df.groupby('Delivery City').agg({
-            'Current Status': lambda x: (x.isin(['DELIVERED', 'PARTIALLY_DELIVERED']).sum() / len(x)) * 100
-        }).sort_values('Current Status')
-        
-        if not city_performance.empty:
-            worst_city = city_performance.index[0]
-            worst_rate = city_performance.iloc[0, 0]
-            if worst_rate < 80:
-                insights.append(f"🏙️ **City Alert**: {worst_city} has the lowest delivery success rate at {worst_rate:.1f}%. Focus on improving logistics in this area.")
-        
-        # Return rate insights
-        if return_rate > 5:
-            insights.append(f"↩️ **High Returns**: Return rate of {return_rate:.1f}% is concerning. Investigate quality issues or customer expectations.")
-        
-        # Product insights
-        if not filtered_df.empty:
-            product_performance = filtered_df.groupby('SKU').agg({
-                'Rejected QTY': 'sum',
-                'No of Pieces': 'sum'
-            })
-            product_performance['Return Rate'] = (product_performance['Rejected QTY'] / product_performance['No of Pieces']) * 100
-            high_return_products = product_performance[product_performance['Return Rate'] > 10].sort_values('Return Rate', ascending=False)
-            
-            if not high_return_products.empty:
-                worst_product = high_return_products.index[0]
-                worst_product_rate = high_return_products.iloc[0]['Return Rate']
-                insights.append(f"📦 **Product Alert**: SKU {worst_product} has a return rate of {worst_product_rate:.1f}%. Review product quality or specifications.")
+        # Returns insights
+        if not returns_df.empty:
+            return_rate = (returns_df['Rejected QTY'].sum() / filtered_df['No of Pieces'].sum()) * 100
+            if return_rate > 5:
+                insights.append(f"📉 **High Return Rate**: {return_rate:.1f}% return rate needs attention. Focus on quality control.")
         
         # RFM insights
         if not rfm_df.empty:
-            at_risk_customers = len(rfm_df[rfm_df['Segment'] == 'At Risk'])
-            lost_customers = len(rfm_df[rfm_df['Segment'] == 'Lost Customers'])
+            champions = len(rfm_df[rfm_df['Segment'] == 'Champions'])
+            at_risk = len(rfm_df[rfm_df['Segment'] == 'At Risk'])
             
-            if at_risk_customers > 0:
-                insights.append(f"🎯 **Customer Retention**: {at_risk_customers} customers are at risk. Implement retention campaigns.")
+            if champions > 0:
+                insights.append(f"⭐ **Champions**: {champions} high-value customers identified. Maintain excellent service for these customers.")
             
-            if lost_customers > 0:
-                insights.append(f"💔 **Lost Customers**: {lost_customers} customers appear to be lost. Consider win-back campaigns.")
+            if at_risk > 0:
+                insights.append(f"🚨 **At Risk Customers**: {at_risk} customers at risk of churning. Consider targeted retention campaigns.")
         
         # Return reason insights with translations
         if not returns_df.empty and 'Rejected Reason' in returns_df.columns:
@@ -730,92 +645,26 @@ if uploaded_file is not None:
         for insight in insights:
             st.markdown(insight)
         
-        # Export functionality
-        st.subheader("📥 Export Data")
-        
-        col1, col2, col3 = st.columns(3)
-        
-        with col1:
-            if st.button("Export Filtered Data"):
-                csv = filtered_df.to_csv(index=False)
-                st.download_button(
-                    label="Download CSV",
-                    data=csv,
-                    file_name=f"filtered_logistics_data_{datetime.now().strftime('%Y%m%d_%H%M%S')}.csv",
-                    mime="text/csv"
-                )
-        
-        with col2:
-            if not rfm_df.empty and st.button("Export RFM Analysis"):
-                rfm_csv = rfm_df.to_csv(index=False)
-                st.download_button(
-                    label="Download RFM CSV",
-                    data=rfm_csv,
-                    file_name=f"rfm_analysis_{datetime.now().strftime('%Y%m%d_%H%M%S')}.csv",
-                    mime="text/csv"
-                )
-        
-        with col3:
-            if st.button("Export Insights"):
-                insights_text = "\n".join(insights)
-                st.download_button(
-                    label="Download Insights",
-                    data=insights_text,
-                    file_name=f"logistics_insights_{datetime.now().strftime('%Y%m%d_%H%M%S')}.txt",
-                    mime="text/plain"
-                )
+        st.markdown("---")
+        st.markdown("*Dashboard last updated: {}*".format(datetime.now().strftime("%Y-%m-%d %H:%M")))
 
 else:
-    st.info("👆 Please upload a CSV file to begin the analysis")
+    st.info("Please upload your deliveries CSV file to begin analysis.")
     
-    # Sample data format information
+    # Show sample data format
     st.subheader("📋 Expected Data Format")
-    
-    col1, col2 = st.columns(2)
-    
-    with col1:
-        st.write("**Deliveries CSV (Required):**")
-        expected_columns = {
-            'Waybill': 'Unique order identifier',
-            'Create Time': 'Order creation timestamp',
-            'Receiver Code': 'Customer identifier',
-            'Delivery City': 'Destination city',
-            'Current Status': 'Order status (DELIVERED, PLANNED, etc.)',
-            'SKU': 'Product identifier',
-            'Weight': 'Package weight',
-            'No of Pieces': 'Number of items',
-            'Actual Delivered QTY': 'Quantity delivered',
-            'Delivery Date': 'Actual delivery date',
-            'Rejected QTY': 'Quantity rejected/returned',
-            'Business Type': 'Customer segment'
-        }
-        
-        for col, desc in expected_columns.items():
-            st.write(f"• **{col}**: {desc}")
-    
-    with col2:
-        st.write("**Address Book CSV (Optional):**")
-        address_columns = {
-            'code': 'Customer code (matches Receiver Code)',
-            'name': 'Customer name',
-            'location.city': 'Customer city',
-            'location.address': 'Customer address',
-            'location.region': 'Customer region',
-            'type': 'Customer type'
-        }
-        
-        for col, desc in address_columns.items():
-            st.write(f"• **{col}**: {desc}")
-        
-        st.info("💡 The address book enhances RFM analysis by providing customer names and detailed location information.")
-
-# Footer
-st.markdown("---")
-st.markdown(
-    """
-    <div style='text-align: center'>
-        <p>📦 Logistics Deliveries Analytics Dashboard | Built with Streamlit</p>
-    </div>
-    """,
-    unsafe_allow_html=True
-)
+    st.markdown("""
+    Your CSV file should contain the following columns:
+    - **Waybill**: Unique order identifier
+    - **Receiver Code**: Customer identifier
+    - **Delivery City**: Destination city
+    - **Current Status**: Delivery status (DELIVERED, PLANNED, etc.)
+    - **Weight**: Package weight
+    - **No of Pieces**: Number of items
+    - **Actual Delivered QTY**: Quantity delivered
+    - **Rejected QTY**: Quantity returned/rejected
+    - **Create Time**: Order creation date
+    - **Delivery Date**: Actual delivery date
+    - **Business Type**: Type of business/customer
+    - **Rejected Reason**: Reason for rejection (supports Arabic)
+    """)
