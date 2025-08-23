@@ -282,9 +282,13 @@ def create_summary_cards(df):
     delivery_rate = (delivered_orders / total_orders * 100) if total_orders > 0 else 0
     
     total_weight = df['Weight'].sum()
+    
+    # **FIXED: Return rate calculation - use rejected items vs delivered items, not total pieces**
     total_returns = df['Rejected QTY'].sum()
-    total_pieces = df['No of Pieces'].sum()
-    return_rate = (total_returns / total_pieces * 100) if total_pieces > 0 else 0
+    total_delivered_items = df['Actual Delivered QTY'].sum()
+    # Calculate return rate as: rejected items / (delivered + rejected) items
+    total_processed_items = total_delivered_items + total_returns
+    return_rate = (total_returns / total_processed_items * 100) if total_processed_items > 0 else 0
     
     # Create metrics with better context
     col1, col2, col3, col4, col5 = st.columns(5)
@@ -534,9 +538,25 @@ if uploaded_file is not None:
         st.subheader("📊 Performance Dashboard")
         create_summary_cards(filtered_df)
         
-        # **NEW: Direction Analysis (Forward vs Reverse)**
+        # **FIXED: Direction Analysis with Clear Explanations**
         if 'Direction' in filtered_df.columns:
-            st.markdown("### 🔄 Forward vs Reverse Orders")
+            st.markdown("### 🔄 Forward vs Reverse Orders Analysis")
+            
+            # Show clear explanation of what these mean
+            with st.expander("📖 What do Forward and Reverse orders mean?"):
+                st.markdown("""
+                **🚛 FORWARD Orders**: Regular deliveries TO customers
+                - Products being delivered from warehouse to customer
+                - Normal outbound logistics operations
+                - Status examples: DELIVERED, PLANNED, IN_ROUTE
+                
+                **🔄 REVERSE Orders**: Returns/pickups FROM customers  
+                - Products being returned by customers
+                - Pickup operations from customer locations
+                - Usually have UNASSIGNED status (waiting for pickup)
+                - No delivery dates (because they're pickups, not deliveries)
+                """)
+            
             direction_col1, direction_col2, direction_col3 = st.columns(3)
             
             forward_count = len(filtered_df[filtered_df['Direction'] == 'FORWARD'])
@@ -544,32 +564,38 @@ if uploaded_file is not None:
             total_orders = len(filtered_df)
             
             with direction_col1:
+                forward_pct = (forward_count/total_orders*100) if total_orders > 0 else 0
                 st.metric(
-                    "Forward Orders", 
+                    "📦 Forward Orders", 
                     f"{forward_count:,}",
-                    delta=f"{(forward_count/total_orders*100):.1f}% of total" if total_orders > 0 else "0%",
-                    help="Regular delivery orders"
+                    delta=f"{forward_pct:.1f}% of filtered data",
+                    help="Regular deliveries TO customers"
                 )
             
             with direction_col2:
+                reverse_pct = (reverse_count/total_orders*100) if total_orders > 0 else 0
                 st.metric(
-                    "Reverse Orders", 
+                    "🔄 Reverse Orders", 
                     f"{reverse_count:,}",
-                    delta=f"{(reverse_count/total_orders*100):.1f}% of total" if total_orders > 0 else "0%",
-                    delta_color="inverse",
-                    help="Return/pickup orders"
+                    delta=f"{reverse_pct:.1f}% of filtered data",
+                    delta_color="inverse" if reverse_pct > 15 else "normal",
+                    help="Returns/pickups FROM customers"
                 )
             
             with direction_col3:
                 reverse_rate = (reverse_count / total_orders * 100) if total_orders > 0 else 0
                 rate_status = "normal" if reverse_rate <= 10 else "inverse"
                 st.metric(
-                    "Return Rate", 
+                    "🔄 Return Rate", 
                     f"{reverse_rate:.1f}%",
-                    delta="Healthy" if reverse_rate <= 10 else "Needs attention",
+                    delta="Normal" if reverse_rate <= 10 else "High - investigate!",
                     delta_color=rate_status,
-                    help="Percentage of orders that are returns"
+                    help="Percentage of orders that are returns (normal: <10%)"
                 )
+            
+            # Add warning if return rate seems too high
+            if reverse_rate > 30:
+                st.warning(f"⚠️ **High Return Rate Alert**: {reverse_rate:.1f}% return rate may indicate filter settings or data issues. Check your active filters above.")
         
         # Quick status overview
         st.markdown("### 📈 Quick Status Overview")
