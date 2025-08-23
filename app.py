@@ -110,6 +110,32 @@ def load_and_process_data(uploaded_file):
         df['Actual Delivered QTY'] = df['Actual Delivered QTY'].fillna(0)
         df['Rejected QTY'] = df['Rejected QTY'].fillna(0)
         
+        # **NEW: Standardize city names to fix case sensitivity issues**
+        if 'Delivery City' in df.columns:
+            df['Delivery City'] = df['Delivery City'].str.title()
+            # Fix specific known variations
+            city_mappings = {
+                'Riyadh': 'Riyadh',
+                'Jeddah': 'Jeddah', 
+                'Dammam': 'Dammam',
+                'Makkah': 'Makkah',
+                'Madinah': 'Madinah',
+                'Khamis Mushait': 'Khamis Mushait',
+                'Hasa Industrial City': 'Hasa Industrial City'
+            }
+            df['Delivery City'] = df['Delivery City'].replace(city_mappings)
+        
+        # **NEW: Calculate delivery time in days**
+        if 'Create Time' in df.columns and 'Delivery Date' in df.columns:
+            df['Delivery_Days'] = (df['Delivery Date'] - df['Create Time']).dt.days
+        
+        # **NEW: Calculate fulfillment rate**
+        df['Fulfillment_Rate'] = np.where(
+            df['No of Pieces'] > 0,
+            (df['Actual Delivered QTY'] / df['No of Pieces']) * 100,
+            0
+        )
+        
         return df
     except Exception as e:
         st.error(f"Error loading data: {str(e)}")
@@ -445,7 +471,7 @@ if uploaded_file is not None:
             # Create clean summary metrics
             total_records = len(df)
             date_range = ""
-            if 'Create Time' in df.columns and not df['Create Time'].isna().all():
+            if 'Create Time' in df.columns and df['Create Time'].notna().any():
                 min_date = df['Create Time'].min().strftime('%Y-%m-%d')
                 max_date = df['Create Time'].max().strftime('%Y-%m-%d')
                 date_range = f"{min_date} to {max_date}"
@@ -504,9 +530,46 @@ if uploaded_file is not None:
                 """.format(" | ".join(active_filters)), unsafe_allow_html=True)
             st.markdown("---")
         
-        # Summary cards
+        # **NEW: Enhanced Performance Dashboard with Direction Analysis**
         st.subheader("📊 Performance Dashboard")
         create_summary_cards(filtered_df)
+        
+        # **NEW: Direction Analysis (Forward vs Reverse)**
+        if 'Direction' in filtered_df.columns:
+            st.markdown("### 🔄 Forward vs Reverse Orders")
+            direction_col1, direction_col2, direction_col3 = st.columns(3)
+            
+            forward_count = len(filtered_df[filtered_df['Direction'] == 'FORWARD'])
+            reverse_count = len(filtered_df[filtered_df['Direction'] == 'REVERSE'])
+            total_orders = len(filtered_df)
+            
+            with direction_col1:
+                st.metric(
+                    "Forward Orders", 
+                    f"{forward_count:,}",
+                    delta=f"{(forward_count/total_orders*100):.1f}% of total" if total_orders > 0 else "0%",
+                    help="Regular delivery orders"
+                )
+            
+            with direction_col2:
+                st.metric(
+                    "Reverse Orders", 
+                    f"{reverse_count:,}",
+                    delta=f"{(reverse_count/total_orders*100):.1f}% of total" if total_orders > 0 else "0%",
+                    delta_color="inverse",
+                    help="Return/pickup orders"
+                )
+            
+            with direction_col3:
+                reverse_rate = (reverse_count / total_orders * 100) if total_orders > 0 else 0
+                rate_status = "normal" if reverse_rate <= 10 else "inverse"
+                st.metric(
+                    "Return Rate", 
+                    f"{reverse_rate:.1f}%",
+                    delta="Healthy" if reverse_rate <= 10 else "Needs attention",
+                    delta_color=rate_status,
+                    help="Percentage of orders that are returns"
+                )
         
         # Quick status overview
         st.markdown("### 📈 Quick Status Overview")
@@ -555,27 +618,87 @@ if uploaded_file is not None:
             else:
                 st.info("Only one city in current selection")
         
+        # **NEW: Enhanced Business Type Analysis**
+        st.subheader("🏢 Business Type Performance")
+        if 'Business Type' in filtered_df.columns:
+            business_analysis = filtered_df.groupby('Business Type').agg({
+                'Waybill': 'nunique',
+                'Weight': 'sum',
+                'Current Status': lambda x: (x.isin(['DELIVERED', 'PARTIALLY_DELIVERED'])).sum(),
+                'Rejected QTY': 'sum'
+            }).round(2)
+            business_analysis.columns = ['Orders', 'Total Weight (kg)', 'Delivered', 'Rejected Qty']
+            business_analysis['Success Rate %'] = (business_analysis['Delivered'] / business_analysis['Orders'] * 100).round(1)
+            business_analysis = business_analysis.sort_values('Orders', ascending=False)
+            
+            col1, col2 = st.columns(2)
+            with col1:
+                st.write("**Business Type Summary**")
+                st.dataframe(business_analysis, use_container_width=True)
+            
+            with col2:
+                # Business type pie chart
+                fig_business = px.pie(
+                    values=business_analysis['Orders'],
+                    names=business_analysis.index,
+                    title="Orders by Business Type"
+                )
+                st.plotly_chart(fig_business, use_container_width=True)
+        
         # Sales trends over time
         st.subheader("📈 Sales Trends Over Time")
         if 'Create Time' in filtered_df.columns and filtered_df['Create Time'].notna().any():
             daily_orders = filtered_df.groupby(filtered_df['Create Time'].dt.date).size().reset_index()
             daily_orders.columns = ['Date', 'Orders']
             
-            fig_trend = px.line(
-                daily_orders, 
-                x='Date', 
-                y='Orders',
-                title='Daily Order Trends',
-                labels={'Orders': 'Number of Orders', 'Date': 'Date'}
-            )
+            # **NEW: Add business type breakdown in trends**
+            if 'Business Type' in filtered_df.columns:
+                daily_business = filtered_df.groupby([filtered_df['Create Time'].dt.date, 'Business Type']).size().reset_index()
+                daily_business.columns = ['Date', 'Business Type', 'Orders']
+                
+                fig_trend = px.line(
+                    daily_business, 
+                    x='Date', 
+                    y='Orders',
+                    color='Business Type',
+                    title='Daily Order Trends by Business Type',
+                    labels={'Orders': 'Number of Orders', 'Date': 'Date'}
+                )
+            else:
+                fig_trend = px.line(
+                    daily_orders, 
+                    x='Date', 
+                    y='Orders',
+                    title='Daily Order Trends',
+                    labels={'Orders': 'Number of Orders', 'Date': 'Date'}
+                )
             fig_trend.update_layout(height=400)
             st.plotly_chart(fig_trend, use_container_width=True)
         else:
             st.info("Date information not available for trend analysis")
         
-        # Delivery status breakdown
-        st.subheader("📊 Delivery Status Breakdown")
+        # **NEW: Enhanced Delivery Performance Analysis**
+        st.subheader("📊 Enhanced Delivery Status Analysis")
         status_counts = filtered_df['Current Status'].value_counts()
+        
+        # Status performance metrics
+        perf_col1, perf_col2, perf_col3, perf_col4 = st.columns(4)
+        
+        with perf_col1:
+            delivered_total = status_counts.get('DELIVERED', 0)
+            st.metric("Fully Delivered", f"{delivered_total:,}", help="Successfully completed orders")
+        
+        with perf_col2:
+            partial_total = status_counts.get('PARTIALLY_DELIVERED', 0)
+            st.metric("Partial Delivery", f"{partial_total:,}", delta_color="inverse", help="Partially completed orders")
+        
+        with perf_col3:
+            rejected_total = status_counts.get('TOTAL_REJECTION', 0)
+            st.metric("Rejected Orders", f"{rejected_total:,}", delta_color="inverse", help="Completely rejected orders")
+        
+        with perf_col4:
+            planned_total = status_counts.get('PLANNED', 0) + status_counts.get('UNASSIGNED', 0)
+            st.metric("Pending Orders", f"{planned_total:,}", help="Orders waiting for delivery")
         
         col1, col2 = st.columns(2)
         
@@ -589,7 +712,7 @@ if uploaded_file is not None:
             st.plotly_chart(fig_pie, use_container_width=True)
         
         with col2:
-            # Bar chart - fix the plotly error
+            # Bar chart with better formatting
             status_df = pd.DataFrame({
                 'Status': status_counts.index,
                 'Count': status_counts.values
@@ -597,14 +720,15 @@ if uploaded_file is not None:
             
             fig_bar = px.bar(
                 status_df,
-                x='Status',
-                y='Count',
-                title="Orders by Status",
+                x='Count',
+                y='Status',
+                orientation='h',
+                title="Orders by Status (Detailed View)",
                 labels={'Count': 'Number of Orders', 'Status': 'Status'},
                 color='Count',
                 color_continuous_scale='viridis'
             )
-            fig_bar.update_layout(showlegend=False)
+            fig_bar.update_layout(showlegend=False, height=500)
             st.plotly_chart(fig_bar, use_container_width=True)
         
         # RFM Analysis
@@ -679,6 +803,88 @@ if uploaded_file is not None:
             - Multiple orders per customer recommended for better insights
             """)
         
+        # **NEW: SKU/Product Performance Analysis**
+        if 'SKU' in filtered_df.columns:
+            st.subheader("📦 Product (SKU) Performance")
+            
+            # Top performing SKUs
+            sku_analysis = filtered_df.groupby('SKU').agg({
+                'Waybill': 'nunique',
+                'Weight': 'sum',
+                'Actual Delivered QTY': 'sum',
+                'Rejected QTY': 'sum',
+                'No of Pieces': 'sum'
+            }).round(2)
+            sku_analysis.columns = ['Orders', 'Total Weight', 'Delivered Qty', 'Rejected Qty', 'Total Pieces']
+            sku_analysis['Success Rate %'] = np.where(
+                sku_analysis['Total Pieces'] > 0,
+                (sku_analysis['Delivered Qty'] / sku_analysis['Total Pieces'] * 100).round(1),
+                0
+            )
+            sku_analysis = sku_analysis.sort_values('Orders', ascending=False)
+            
+            col1, col2 = st.columns(2)
+            with col1:
+                st.write("**Top 10 Products by Order Count**")
+                top_skus = sku_analysis.head(10)[['Orders', 'Total Weight', 'Success Rate %']]
+                st.dataframe(top_skus, use_container_width=True)
+            
+            with col2:
+                st.write("**Products with Highest Rejection Rates**")
+                problem_skus = sku_analysis[sku_analysis['Rejected Qty'] > 0].sort_values('Success Rate %').head(10)
+                if not problem_skus.empty:
+                    st.dataframe(problem_skus[['Orders', 'Rejected Qty', 'Success Rate %']], use_container_width=True)
+                else:
+                    st.info("No products with rejections in current filter")
+        
+        # **NEW: Delivery Time Analysis**
+        if 'Delivery_Days' in filtered_df.columns:
+            st.subheader("⏰ Delivery Time Performance")
+            
+            # Filter for delivered orders with valid delivery times
+            delivered_with_time = filtered_df[
+                (filtered_df['Current Status'].isin(['DELIVERED', 'PARTIALLY_DELIVERED'])) & 
+                (filtered_df['Delivery_Days'].notna()) & 
+                (filtered_df['Delivery_Days'] >= 0)
+            ]
+            
+            if not delivered_with_time.empty:
+                time_col1, time_col2, time_col3 = st.columns(3)
+                
+                avg_delivery_time = delivered_with_time['Delivery_Days'].mean()
+                median_delivery_time = delivered_with_time['Delivery_Days'].median()
+                fast_deliveries = len(delivered_with_time[delivered_with_time['Delivery_Days'] <= 1])
+                
+                with time_col1:
+                    st.metric("Average Delivery Time", f"{avg_delivery_time:.1f} days")
+                
+                with time_col2:
+                    st.metric("Median Delivery Time", f"{median_delivery_time:.1f} days")
+                
+                with time_col3:
+                    same_day_rate = (fast_deliveries / len(delivered_with_time) * 100)
+                    st.metric("Same/Next Day Delivery", f"{same_day_rate:.1f}%", help="Orders delivered within 1 day")
+                
+                # Delivery time by city
+                city_delivery_time = delivered_with_time.groupby('Delivery City')['Delivery_Days'].agg(['mean', 'count']).round(1)
+                city_delivery_time = city_delivery_time[city_delivery_time['count'] >= 5].sort_values('mean')
+                
+                if not city_delivery_time.empty:
+                    col1, col2 = st.columns(2)
+                    with col1:
+                        st.write("**Fastest Delivery Cities**")
+                        fastest_cities = city_delivery_time.head(10)
+                        fastest_cities.columns = ['Avg Days', 'Orders']
+                        st.dataframe(fastest_cities, use_container_width=True)
+                    
+                    with col2:
+                        st.write("**Slowest Delivery Cities**")
+                        slowest_cities = city_delivery_time.tail(10)
+                        slowest_cities.columns = ['Avg Days', 'Orders']
+                        st.dataframe(slowest_cities, use_container_width=True)
+            else:
+                st.info("Delivery time analysis requires delivered orders with valid dates")
+        
         # Returns Analysis
         st.subheader("↩️ Returns Analysis")
         returns_df = filtered_df[filtered_df['Rejected QTY'] > 0]
@@ -729,8 +935,8 @@ if uploaded_file is not None:
         else:
             st.info("No returns found in the selected data")
         
-        # Business Insights
-        st.subheader("💡 Business Insights & Recommendations")
+        # **NEW: Enhanced Business Insights**
+        st.subheader("💡 Advanced Business Insights & Recommendations")
         
         insights = []
         
@@ -739,10 +945,47 @@ if uploaded_file is not None:
             delivery_rate = (len(filtered_df[filtered_df['Current Status'].isin(['DELIVERED', 'PARTIALLY_DELIVERED'])]) / len(filtered_df)) * 100
         else:
             delivery_rate = 0
+        
         if delivery_rate < 85:
             insights.append(f"⚠️ **Delivery Rate Alert**: Current delivery success rate is {delivery_rate:.1f}%. Consider reviewing logistics operations.")
         elif delivery_rate > 95:
             insights.append(f"🎉 **Excellent Performance**: Delivery success rate of {delivery_rate:.1f}% is outstanding!")
+        
+        # **NEW: Direction-based insights**
+        if 'Direction' in filtered_df.columns:
+            reverse_orders = len(filtered_df[filtered_df['Direction'] == 'REVERSE'])
+            total_orders = len(filtered_df)
+            reverse_rate = (reverse_orders / total_orders * 100) if total_orders > 0 else 0
+            
+            if reverse_rate > 15:
+                insights.append(f"🔄 **High Return Volume**: {reverse_rate:.1f}% of orders are returns. Investigate product quality or customer satisfaction issues.")
+            elif reverse_rate > 0:
+                insights.append(f"📊 **Return Monitoring**: {reverse_rate:.1f}% return rate is within normal range, but keep monitoring trends.")
+        
+        # **NEW: Business type insights** 
+        if 'Business Type' in filtered_df.columns:
+            business_dist = filtered_df['Business Type'].value_counts(normalize=True) * 100
+            
+            if business_dist.get('PRE_SALE', 0) > 50:
+                insights.append(f"🏪 **Pre-Sale Dominance**: {business_dist.get('PRE_SALE', 0):.1f}% of orders are PRE_SALE. Consider expanding other business channels.")
+            
+            if business_dist.get('KEY_ACCOUNT', 0) > 25:
+                insights.append(f"🔑 **Strong Key Accounts**: {business_dist.get('KEY_ACCOUNT', 0):.1f}% from key accounts. Maintain these relationships closely.")
+        
+        # **NEW: Delivery time insights**
+        if 'Delivery_Days' in filtered_df.columns:
+            delivered_with_time = filtered_df[
+                (filtered_df['Current Status'].isin(['DELIVERED', 'PARTIALLY_DELIVERED'])) & 
+                (filtered_df['Delivery_Days'].notna()) & 
+                (filtered_df['Delivery_Days'] >= 0)
+            ]
+            
+            if not delivered_with_time.empty:
+                avg_delivery = delivered_with_time['Delivery_Days'].mean()
+                if avg_delivery > 3:
+                    insights.append(f"⏰ **Slow Delivery Alert**: Average delivery time is {avg_delivery:.1f} days. Consider optimizing routes or increasing capacity.")
+                elif avg_delivery <= 1:
+                    insights.append(f"⚡ **Excellent Speed**: Average delivery time of {avg_delivery:.1f} days is outstanding!")
         
         # Returns insights
         if not returns_df.empty:
@@ -768,6 +1011,27 @@ if uploaded_file is not None:
                 
             if recent_new > 0:
                 insights.append(f"🌟 **Recent New Customers**: {recent_new} new customers to nurture. Focus on building loyalty with follow-up service.")
+        
+        # **NEW: SKU performance insights**
+        if 'SKU' in filtered_df.columns:
+            sku_performance = filtered_df.groupby('SKU').agg({
+                'Waybill': 'nunique',
+                'Rejected QTY': 'sum',
+                'No of Pieces': 'sum'
+            })
+            sku_performance['Rejection_Rate'] = np.where(
+                sku_performance['No of Pieces'] > 0,
+                (sku_performance['Rejected QTY'] / sku_performance['No of Pieces'] * 100),
+                0
+            )
+            
+            high_rejection_skus = sku_performance[
+                (sku_performance['Rejection_Rate'] > 10) & 
+                (sku_performance['Waybill'] >= 5)
+            ]
+            
+            if not high_rejection_skus.empty:
+                insights.append(f"📦 **Problem Products**: {len(high_rejection_skus)} SKUs have rejection rates >10%. Focus on quality control for these products.")
         
         # Return reason insights with translations
         if not returns_df.empty and 'Rejected Reason' in returns_df.columns:
