@@ -33,7 +33,7 @@ def run_dashboard():
         print("Access the dashboard at: http://localhost:7000")
         print("Press Ctrl+C to stop the server")
         subprocess.run([
-            sys.executable, '-m', 'streamlit', 'run', 'app.py', 
+            'python', '-m', 'streamlit', 'run', 'app.py', 
             '--server.port', '7000',
             '--server.address', '0.0.0.0'
         ])

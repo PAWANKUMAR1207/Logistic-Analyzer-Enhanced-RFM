@@ -45,7 +45,7 @@ Download these files to your local machine:
 
 4. **Run the dashboard:**
    ```bash
-   streamlit run app.py --server.port 7000
+   python -m streamlit run app.py --server.port 7000
    ```
 
 ## Access Your Dashboard
@@ -81,7 +81,7 @@ Your CSV should include these columns:
 
 **Port already in use:**
 ```bash
-streamlit run app.py --server.port 7001
+python -m streamlit run app.py --server.port 7001
 ```
 
 **Permission errors:**

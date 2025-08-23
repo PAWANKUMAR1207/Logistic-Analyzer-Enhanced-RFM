@@ -21,6 +21,6 @@ echo.
 echo Starting dashboard on port 7000...
 echo Access at: http://localhost:7000
 echo Press Ctrl+C to stop
-streamlit run app.py --server.port 7000
+python -m streamlit run app.py --server.port 7000
 
 pause
