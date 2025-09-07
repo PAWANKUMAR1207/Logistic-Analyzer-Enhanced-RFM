@@ -1143,12 +1143,24 @@ if uploaded_file is not None:
             if return_rate > 5:
                 insights.append(f"📉 **High Return Rate**: {return_rate:.1f}% return rate needs attention. Focus on quality control.")
         
-        # RFM insights with improved naming
+        # RFM insights with improved naming (supports both standard and enhanced)
         if not rfm_df.empty:
-            vip_customers = len(rfm_df[rfm_df['Segment'] == 'VIP Customers'])
-            lost_customers = len(rfm_df[rfm_df['Segment'] == 'Lost Customers'])
-            inactive_frequent = len(rfm_df[rfm_df['Segment'] == 'Inactive Frequent Customers'])
-            recent_new = len(rfm_df[rfm_df['Segment'] == 'Recent New Customers'])
+            # Use appropriate segment column
+            segment_col = 'Enhanced_Segment' if 'Enhanced_Segment' in rfm_df.columns else 'Segment'
+            
+            # Count customers by segment (handle different segment names)
+            if 'Enhanced_Segment' in rfm_df.columns:
+                # Enhanced analysis segments
+                vip_customers = len(rfm_df[rfm_df[segment_col].isin(['VIP Champions', 'Champions'])])
+                lost_customers = len(rfm_df[rfm_df[segment_col] == 'Lost Customers'])
+                inactive_frequent = len(rfm_df[rfm_df[segment_col].isin(['At Risk Loyals', 'Cannot Lose Them', 'Hibernating High Value'])])
+                recent_new = len(rfm_df[rfm_df[segment_col].isin(['New Customers', 'New Big Spenders'])])
+            else:
+                # Standard analysis segments
+                vip_customers = len(rfm_df[rfm_df[segment_col] == 'VIP Customers'])
+                lost_customers = len(rfm_df[rfm_df[segment_col] == 'Lost Customers'])
+                inactive_frequent = len(rfm_df[rfm_df[segment_col] == 'Inactive Frequent Customers'])
+                recent_new = len(rfm_df[rfm_df[segment_col] == 'Recent New Customers'])
             
             if vip_customers > 0:
                 insights.append(f"⭐ **VIP Customers**: {vip_customers} high-value customers who order frequently. Provide premium service and exclusive offers.")
