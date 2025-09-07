@@ -7,6 +7,18 @@ import numpy as np
 from datetime import datetime, timedelta
 import io
 
+# Import enhanced RFM analysis
+try:
+    from enhanced_rfm_analysis import (
+        calculate_enhanced_rfm_analysis, 
+        create_behavioral_insights_summary,
+        detect_behavioral_changes
+    )
+    ENHANCED_RFM_AVAILABLE = True
+except ImportError:
+    ENHANCED_RFM_AVAILABLE = False
+    st.warning("Enhanced RFM analysis not available. Using standard analysis.")
+
 # Set page configuration
 st.set_page_config(
     page_title="Logistics Deliveries Analytics Dashboard",
@@ -757,65 +769,177 @@ if uploaded_file is not None:
             fig_bar.update_layout(showlegend=False, height=500)
             st.plotly_chart(fig_bar, use_container_width=True)
         
-        # RFM Analysis
-        st.subheader("🎯 RFM Customer Analysis")
+        # **ENHANCED: Advanced RFM Analysis with Behavioral Detection**
+        st.subheader("🎯 Advanced RFM Customer Analysis")
+        
+        # Analysis type selector
+        analysis_type = st.radio(
+            "Select Analysis Type:",
+            ["Enhanced RFM (Recommended)", "Standard RFM"],
+            help="Enhanced RFM uses advanced statistical techniques and behavioral change detection"
+        ) if ENHANCED_RFM_AVAILABLE else "Standard RFM"
         
         # Check if we have enough data for RFM analysis
         delivered_orders = len(filtered_df[filtered_df['Current Status'].isin(['DELIVERED', 'PARTIALLY_DELIVERED'])])
         unique_customers = filtered_df['Receiver Code'].nunique()
         
-        # Initialize rfm_df to avoid scope issues
+        # Initialize dataframes
         rfm_df = pd.DataFrame()
+        behavioral_df = pd.DataFrame()
         
         if delivered_orders < 10:
             st.info(f"📊 **RFM Analysis requires at least 10 delivered orders**. Current delivered orders: {delivered_orders}. Upload more data or adjust filters.")
         elif unique_customers < 5:
             st.info(f"📊 **RFM Analysis requires at least 5 unique customers**. Current unique customers: {unique_customers}. Upload more data or adjust filters.")
         else:
-            rfm_df = calculate_rfm_analysis(filtered_df)
+            if analysis_type == "Enhanced RFM (Recommended)" and ENHANCED_RFM_AVAILABLE:
+                with st.spinner("Running advanced RFM analysis with behavioral detection..."):
+                    rfm_df, behavioral_df = calculate_enhanced_rfm_analysis(filtered_df)
+            else:
+                rfm_df = calculate_rfm_analysis(filtered_df)
             
             if not rfm_df.empty:
+                # **NEW: Behavioral Change Alerts**
+                if not behavioral_df.empty:
+                    st.markdown("### 🚨 Behavioral Change Alerts")
+                    
+                    # Create insights summary
+                    insights = create_behavioral_insights_summary(behavioral_df, rfm_df)
+                    for insight in insights:
+                        st.markdown(insight)
+                    
+                    # Show detailed behavioral changes
+                    with st.expander("🔍 View Detailed Behavioral Changes"):
+                        if len(behavioral_df) > 0:
+                            # Group by severity
+                            high_severity = behavioral_df[behavioral_df['Severity'] == 'High']
+                            medium_severity = behavioral_df[behavioral_df['Severity'] == 'Medium']
+                            
+                            if not high_severity.empty:
+                                st.error(f"**Critical Issues ({len(high_severity)} customers)**")
+                                for _, row in high_severity.iterrows():
+                                    st.write(f"**{row['Customer_ID']}**: {row['Description']}")
+                            
+                            if not medium_severity.empty:
+                                st.warning(f"**Medium Priority Issues ({len(medium_severity)} customers)**")
+                                for _, row in medium_severity.iterrows():
+                                    st.write(f"**{row['Customer_ID']}**: {row['Description']}")
+                        else:
+                            st.success("🎉 No significant behavioral changes detected - all customers showing stable patterns!")
+                    
+                    st.markdown("---")
+                
+                # Enhanced vs Standard RFM Display
+                segment_column = 'Enhanced_Segment' if 'Enhanced_Segment' in rfm_df.columns else 'Segment'
+                
                 col1, col2 = st.columns(2)
                 
                 with col1:
                     # Customer segments
-                    segment_counts = rfm_df['Segment'].value_counts()
+                    segment_counts = rfm_df[segment_column].value_counts()
                     fig_segments = px.pie(
                         values=segment_counts.values,
                         names=segment_counts.index,
-                        title="Customer Segments Distribution"
+                        title=f"Customer Segments Distribution ({analysis_type})"
                     )
                     st.plotly_chart(fig_segments, use_container_width=True)
                 
                 with col2:
-                    # Top customers by monetary value
-                    top_customers = rfm_df.nlargest(10, 'Monetary')[['Customer Name', 'Monetary', 'Frequency', 'Segment']]
-                    st.write("**Top 10 Customers by Total Weight**")
+                    # Top customers by monetary value with enhanced info
+                    if 'Enhanced_Segment' in rfm_df.columns:
+                        top_customers = rfm_df.nlargest(10, 'Monetary')[[
+                            'Customer Name', 'Monetary', 'Frequency', 'Enhanced_Segment', 'Segment_Confidence'
+                        ]]
+                        st.write("**Top 10 Customers (Enhanced Analysis)**")
+                    else:
+                        top_customers = rfm_df.nlargest(10, 'Monetary')[['Customer Name', 'Monetary', 'Frequency', 'Segment']]
+                        st.write("**Top 10 Customers by Total Weight**")
                     st.dataframe(top_customers, use_container_width=True)
                 
-                # Segment analysis with explanations
-                st.write("**Customer Segment Summary**")
+                # **ENHANCED: Advanced Segment Analysis**
+                st.write("**Customer Segment Analysis**")
                 
-                # Add segment explanations
-                with st.expander("📖 What do these customer segments mean?"):
-                    st.markdown("""
-                    **🏆 VIP Customers**: Order frequently and recently - your most valuable customers  
-                    **👥 Regular Customers**: Consistent buyers who order regularly - reliable revenue source  
-                    **🌟 Recent New Customers**: Just started ordering - high potential for growth  
-                    **💤 Inactive Frequent Customers**: Used to order a lot but haven't recently - need re-engagement  
-                    **🆘 Lost Customers**: Haven't ordered recently or frequently - require win-back campaigns  
-                    **🔄 Occasional Customers**: Order recently but infrequently - potential to increase frequency  
-                    **📈 Developing Customers**: Show potential for growth with the right nurturing
-                    """)
-                
-                segment_summary = rfm_df.groupby('Segment').agg({
-                    'Receiver Code': 'count',
-                    'Monetary': 'mean',
-                    'Frequency': 'mean',
-                    'Recency': 'mean'
-                }).round(2)
-                segment_summary.columns = ['Customer Count', 'Avg Weight (kg)', 'Avg Orders', 'Days Since Last Order']
-                st.dataframe(segment_summary, use_container_width=True)
+                if 'Enhanced_Segment' in rfm_df.columns:
+                    # Enhanced segment explanations
+                    with st.expander("📖 Enhanced Customer Segments Explained"):
+                        st.markdown("""
+                        **🏆 VIP Champions**: Top 10% customers - highest composite scores  
+                        **🎆 Champions**: Excellent across all metrics - your best customers  
+                        **👥 Loyal Customers**: Consistent, reliable customers with good performance  
+                        **💰 Big Spenders**: High monetary value customers  
+                        **🌟 New Big Spenders**: Recent customers with high spending potential  
+                        **🚨 At Risk Loyals**: Previously loyal customers now at risk  
+                        **🔥 Cannot Lose Them**: Critical customers requiring immediate attention  
+                        **💤 Hibernating High Value**: High-value customers who've gone quiet  
+                        **📈 Potential Loyalists**: Customers with growth potential  
+                        **🆕 Lost Customers**: Require win-back campaigns
+                        """)
+                    
+                    # Enhanced summary with confidence scores
+                    segment_summary = rfm_df.groupby('Enhanced_Segment').agg({
+                        'Receiver Code': 'count',
+                        'Monetary': 'mean',
+                        'Frequency': 'mean', 
+                        'Recency': 'mean',
+                        'Segment_Confidence': 'mean',
+                        'Composite_Score': 'mean'
+                    }).round(2)
+                    segment_summary.columns = ['Count', 'Avg Weight', 'Avg Orders', 'Days Since Last', 'Confidence %', 'Composite Score']
+                    
+                    # Sort by composite score descending
+                    segment_summary = segment_summary.sort_values('Composite Score', ascending=False)
+                    st.dataframe(segment_summary, use_container_width=True)
+                    
+                    # **NEW: Statistical Insights**
+                    if 'R_ZScore' in rfm_df.columns:
+                        st.markdown("### 📉 Statistical Distribution Analysis")
+                        
+                        stat_col1, stat_col2, stat_col3 = st.columns(3)
+                        
+                        with stat_col1:
+                            avg_r_zscore = rfm_df['R_ZScore'].mean()
+                            st.metric(
+                                "Avg Recency Z-Score", 
+                                f"{avg_r_zscore:.2f}",
+                                help="How recent orders are vs average (negative = more recent than average)"
+                            )
+                        
+                        with stat_col2:
+                            avg_f_zscore = rfm_df['F_ZScore'].mean()
+                            st.metric(
+                                "Avg Frequency Z-Score", 
+                                f"{avg_f_zscore:.2f}",
+                                help="How frequent orders are vs average (positive = more frequent than average)"
+                            )
+                        
+                        with stat_col3:
+                            avg_m_zscore = rfm_df['M_ZScore'].mean()
+                            st.metric(
+                                "Avg Monetary Z-Score", 
+                                f"{avg_m_zscore:.2f}",
+                                help="How valuable customers are vs average (positive = higher value than average)"
+                            )
+                else:
+                    # Standard segment explanations
+                    with st.expander("📖 What do these customer segments mean?"):
+                        st.markdown("""
+                        **🏆 VIP Customers**: Order frequently and recently - your most valuable customers  
+                        **👥 Regular Customers**: Consistent buyers who order regularly - reliable revenue source  
+                        **🌟 Recent New Customers**: Just started ordering - high potential for growth  
+                        **💤 Inactive Frequent Customers**: Used to order a lot but haven't recently - need re-engagement  
+                        **🆘 Lost Customers**: Haven't ordered recently or frequently - require win-back campaigns  
+                        **🔄 Occasional Customers**: Order recently but infrequently - potential to increase frequency  
+                        **📈 Developing Customers**: Show potential for growth with the right nurturing
+                        """)
+                    
+                    segment_summary = rfm_df.groupby('Segment').agg({
+                        'Receiver Code': 'count',
+                        'Monetary': 'mean',
+                        'Frequency': 'mean',
+                        'Recency': 'mean'
+                    }).round(2)
+                    segment_summary.columns = ['Customer Count', 'Avg Weight (kg)', 'Avg Orders', 'Days Since Last Order']
+                    st.dataframe(segment_summary, use_container_width=True)
             else:
                 st.info("RFM analysis could not be completed with current data")
         
