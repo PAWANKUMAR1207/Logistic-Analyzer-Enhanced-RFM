@@ -12,7 +12,8 @@ try:
     from enhanced_rfm_analysis import (
         calculate_enhanced_rfm_analysis, 
         create_behavioral_insights_summary,
-        detect_behavioral_changes
+        detect_behavioral_changes,
+        prepare_rfm_export_data
     )
     ENHANCED_RFM_AVAILABLE = True
 except ImportError:
@@ -890,6 +891,39 @@ if uploaded_file is not None:
                     segment_summary = segment_summary.sort_values('Composite Score', ascending=False)
                     st.dataframe(segment_summary, use_container_width=True)
                     
+                    # **NEW: CSV Export Functionality for Enhanced RFM**
+                    st.markdown("### 📊 Export RFM Analysis")
+                    
+                    col_export1, col_export2 = st.columns(2)
+                    
+                    with col_export1:
+                        # Enhanced RFM data export
+                        if ENHANCED_RFM_AVAILABLE:
+                            export_data = prepare_rfm_export_data(rfm_df, behavioral_df)
+                            if not export_data.empty:
+                                csv_data = export_data.to_csv(index=False)
+                                st.download_button(
+                                    label="📥 Download Enhanced RFM Analysis (CSV)",
+                                    data=csv_data,
+                                    file_name=f"enhanced_rfm_analysis_{datetime.now().strftime('%Y%m%d_%H%M')}.csv",
+                                    mime="text/csv",
+                                    help="Download complete RFM analysis with customer segments, CLV, and recommendations"
+                                )
+                    
+                    with col_export2:
+                        # Behavioral changes export
+                        if not behavioral_df.empty:
+                            behavioral_csv = behavioral_df.to_csv(index=False)
+                            st.download_button(
+                                label="⚠️ Download Behavioral Changes (CSV)",
+                                data=behavioral_csv,
+                                file_name=f"behavioral_changes_{datetime.now().strftime('%Y%m%d_%H%M')}.csv",
+                                mime="text/csv",
+                                help="Download detailed behavioral change alerts and patterns"
+                            )
+                        else:
+                            st.info("No behavioral changes detected to export")
+                    
                     # **NEW: Statistical Insights**
                     if 'R_ZScore' in rfm_df.columns:
                         st.markdown("### 📉 Statistical Distribution Analysis")
@@ -940,6 +974,33 @@ if uploaded_file is not None:
                     }).round(2)
                     segment_summary.columns = ['Customer Count', 'Avg Weight (kg)', 'Avg Orders', 'Days Since Last Order']
                     st.dataframe(segment_summary, use_container_width=True)
+                    
+                    # **NEW: Standard RFM CSV Export**
+                    st.markdown("### 📊 Export RFM Analysis")
+                    
+                    if not rfm_df.empty:
+                        # Prepare standard RFM export
+                        standard_export = rfm_df.copy()
+                        standard_export['Analysis_Date'] = datetime.now().strftime('%Y-%m-%d %H:%M')
+                        
+                        # Select key columns for standard export
+                        export_columns = [
+                            'Receiver Code', 'Customer Name', 'City', 'Business Type',
+                            'Segment', 'Recency', 'Frequency', 'Monetary',
+                            'Total Pieces', 'Return Rate', 'Analysis_Date'
+                        ]
+                        
+                        available_export_columns = [col for col in export_columns if col in standard_export.columns]
+                        standard_export_data = standard_export[available_export_columns]
+                        
+                        csv_data = standard_export_data.to_csv(index=False)
+                        st.download_button(
+                            label="📥 Download RFM Analysis (CSV)",
+                            data=csv_data,
+                            file_name=f"rfm_analysis_{datetime.now().strftime('%Y%m%d_%H%M')}.csv",
+                            mime="text/csv",
+                            help="Download RFM analysis with customer segments and metrics"
+                        )
             else:
                 st.info("RFM analysis could not be completed with current data")
         

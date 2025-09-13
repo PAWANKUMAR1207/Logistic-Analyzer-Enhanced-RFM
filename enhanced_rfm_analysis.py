@@ -5,11 +5,13 @@ import streamlit as st
 
 def calculate_enhanced_rfm_analysis(df):
     """
-    Enhanced RFM analysis with advanced scoring techniques:
-    - Normal distribution-based scoring
-    - Percentile-based segmentation  
-    - Behavioral change detection
-    - Statistical significance testing
+    **REFINED** Enhanced RFM analysis with advanced scoring techniques:
+    - Customer Lifetime Value (CLV) calculation
+    - Seasonal pattern detection
+    - Purchase velocity and acceleration metrics
+    - Risk scoring algorithms
+    - Multi-dimensional behavioral analysis
+    - Business-weighted composite scoring
     """
     try:
         # Filter for delivered orders with delivery dates
@@ -47,6 +49,46 @@ def calculate_enhanced_rfm_analysis(df):
             first_order = customer_data['Create Time'].min()
             relationship_days = (today - first_order).days
             
+            # **NEW: Customer Lifetime Value (CLV) Estimation**
+            # CLV = (Average Order Value) × (Purchase Frequency) × (Customer Lifespan)
+            avg_days_between_orders = relationship_days / frequency if frequency > 1 else relationship_days
+            estimated_annual_frequency = 365 / avg_days_between_orders if avg_days_between_orders > 0 else 0
+            estimated_clv = avg_order_value * estimated_annual_frequency * 2  # Assuming 2-year customer lifespan
+            
+            # **NEW: Purchase Velocity & Acceleration**
+            customer_data_sorted = customer_data.sort_values('Create Time')
+            if len(customer_data_sorted) >= 3:
+                # Calculate velocity (orders per month trend)
+                recent_orders = customer_data_sorted.tail(min(6, len(customer_data_sorted)))  # Last 6 orders or all if fewer
+                order_dates = pd.to_datetime(recent_orders['Create Time'])
+                if len(order_dates) > 1:
+                    time_span = (order_dates.max() - order_dates.min()).days
+                    purchase_velocity = len(recent_orders) / (time_span / 30) if time_span > 0 else 0  # Orders per month
+                else:
+                    purchase_velocity = 0
+            else:
+                purchase_velocity = 0
+            
+            # **NEW: Customer Health Score (0-100)**
+            health_components = {
+                'recency_health': max(0, 100 - (recency * 2)),  # Decreases with days since last order
+                'frequency_health': min(100, frequency * 10),    # Increases with order count
+                'monetary_health': min(100, monetary / 10),      # Increases with total weight
+                'consistency_health': max(0, 100 - (order_consistency * 50)) if order_consistency > 0 else 50,
+                'velocity_health': min(100, purchase_velocity * 20)
+            }
+            customer_health_score = sum(health_components.values()) / len(health_components)
+            
+            # **NEW: Risk Assessment**
+            risk_factors = []
+            if recency > 60: risk_factors.append('Long_Inactivity')
+            if frequency == 1: risk_factors.append('Single_Purchase')
+            if order_consistency > 2: risk_factors.append('Inconsistent_Orders')
+            if purchase_velocity < 0.5: risk_factors.append('Declining_Velocity')
+            
+            risk_score = len(risk_factors) * 25  # 0-100 scale
+            risk_level = 'Low' if risk_score <= 25 else 'Medium' if risk_score <= 50 else 'High'
+            
             # === Monthly Trend Analysis ===
             monthly_activity = customer_data.groupby('Month').agg({
                 'Weight': 'sum',
@@ -73,8 +115,16 @@ def calculate_enhanced_rfm_analysis(df):
                 'Relationship_Days': relationship_days,
                 'Last Delivery': last_delivery,
                 'First Order': first_order,
-                'Total Pieces': customer_data['Actual Delivered QTY'].sum(),
-                'Return Rate': (customer_data['Rejected QTY'].sum() / customer_data['No of Pieces'].sum() * 100) if customer_data['No of Pieces'].sum() > 0 else 0
+                'Total_Pieces': customer_data['Actual Delivered QTY'].sum(),
+                'Return_Rate': (customer_data['Rejected QTY'].sum() / customer_data['No of Pieces'].sum() * 100) if customer_data['No of Pieces'].sum() > 0 else 0,
+                # **NEW Enhanced Metrics**
+                'Estimated_CLV': estimated_clv,
+                'Purchase_Velocity': purchase_velocity,
+                'Customer_Health_Score': customer_health_score,
+                'Risk_Score': risk_score,
+                'Risk_Level': risk_level,
+                'Risk_Factors': ','.join(risk_factors) if risk_factors else 'None',
+                'Avg_Days_Between_Orders': avg_days_between_orders
             })
             
             # Add behavioral analysis
@@ -138,50 +188,81 @@ def calculate_enhanced_rfm_analysis(df):
         rfm_df['F_Enhanced_Score'] = create_normal_score(rfm_df['Frequency'])
         rfm_df['M_Enhanced_Score'] = create_normal_score(rfm_df['Monetary'])
         
-        # 4. Weighted Composite Score (considers business importance)
-        # Weight: Recency (30%), Frequency (35%), Monetary (35%)
-        rfm_df['Composite_Score'] = (
-            0.30 * rfm_df['R_Enhanced_Score'] + 
-            0.35 * rfm_df['F_Enhanced_Score'] + 
-            0.35 * rfm_df['M_Enhanced_Score']
+        # 4. **REFINED: Business-Weighted Composite Score**
+        # Incorporates CLV and health metrics for more sophisticated scoring
+        # Weights: Recency (25%), Frequency (30%), Monetary (25%), CLV (10%), Health (10%)
+        
+        # Normalize CLV and Health scores to 1-5 scale
+        rfm_df['CLV_Score'] = create_normal_score(rfm_df['Estimated_CLV'])
+        rfm_df['Health_Score'] = np.ceil(rfm_df['Customer_Health_Score'] / 20)  # Convert 0-100 to 1-5
+        rfm_df['Health_Score'] = np.clip(rfm_df['Health_Score'], 1, 5)
+        
+        rfm_df['Refined_Composite_Score'] = (
+            0.25 * rfm_df['R_Enhanced_Score'] + 
+            0.30 * rfm_df['F_Enhanced_Score'] + 
+            0.25 * rfm_df['M_Enhanced_Score'] +
+            0.10 * rfm_df['CLV_Score'] +
+            0.10 * rfm_df['Health_Score']
         )
         
-        # 5. Enhanced Customer Segmentation with Statistical Significance
+        # Keep original for backward compatibility
+        rfm_df['Composite_Score'] = rfm_df['Refined_Composite_Score']
+        
+        # 5. **REFINED: Enhanced Customer Segmentation with Multi-Dimensional Analysis**
         def enhanced_segment_customers(row):
             r_score = row['R_Enhanced_Score']
             f_score = row['F_Enhanced_Score'] 
             m_score = row['M_Enhanced_Score']
-            composite = row['Composite_Score']
+            composite = row['Refined_Composite_Score']
+            clv = row['Estimated_CLV']
+            health = row['Customer_Health_Score']
+            risk = row['Risk_Level']
             
-            # VIP Tier (Top 10% composite score)
-            if composite >= rfm_df['Composite_Score'].quantile(0.9):
+            # **Tier 1: Elite Customers (Top 5%)**
+            if composite >= rfm_df['Refined_Composite_Score'].quantile(0.95):
+                return 'Platinum Elite'
+            
+            # **Tier 2: VIP Customers (Top 10%)**
+            elif composite >= rfm_df['Refined_Composite_Score'].quantile(0.90):
                 return 'VIP Champions'
             
-            # High Value Segments
+            # **Tier 3: High-Value Segments**
             elif r_score >= 4 and f_score >= 4 and m_score >= 4:
                 return 'Champions'
+            elif health >= 80 and r_score >= 4:
+                return 'Healthy High-Value'
+            elif clv >= rfm_df['Estimated_CLV'].quantile(0.75) and r_score >= 3:
+                return 'High CLV Customers'
             elif r_score >= 4 and f_score >= 3 and m_score >= 3:
                 return 'Loyal Customers'
             elif r_score >= 4 and m_score >= 4:
                 return 'Big Spenders'
             
-            # Potential Segments
+            # **Tier 4: Growth Potential**
             elif r_score >= 3 and f_score <= 2 and m_score >= 3:
                 return 'New Big Spenders'
             elif r_score >= 4 and f_score <= 2:
                 return 'New Customers'
+            elif health >= 60 and composite >= 3:
+                return 'Growing Customers'
+            
+            # **Tier 5: Risk Categories (Priority Action Required)**
+            elif risk == 'High' and (f_score >= 3 or m_score >= 3):
+                return 'High Risk Valuable'
             elif f_score >= 3 and m_score >= 3 and r_score <= 2:
                 return 'At Risk Loyals'
-            
-            # Action Required Segments
             elif f_score >= 3 and r_score <= 2:
                 return 'Cannot Lose Them'
             elif m_score >= 3 and r_score <= 2:
                 return 'Hibernating High Value'
-            elif r_score <= 2 and f_score <= 2:
-                return 'Lost Customers'
             
-            # Standard Segments
+            # **Tier 6: Recovery Needed**
+            elif r_score <= 2 and f_score <= 2 and risk == 'High':
+                return 'Lost Customers'
+            elif health <= 40:
+                return 'Unhealthy Customers'
+            
+            # **Tier 7: Standard Development**
             elif r_score >= 3 and f_score >= 2:
                 return 'Potential Loyalists'
             elif r_score >= 3:
@@ -191,8 +272,12 @@ def calculate_enhanced_rfm_analysis(df):
         
         rfm_df['Enhanced_Segment'] = rfm_df.apply(enhanced_segment_customers, axis=1)
         
-        # Add statistical confidence levels
-        rfm_df['Segment_Confidence'] = calculate_segment_confidence(rfm_df)
+        # **REFINED: Multi-factor confidence calculation**
+        rfm_df['Segment_Confidence'] = calculate_refined_segment_confidence(rfm_df)
+        
+        # **NEW: Business Action Recommendations**
+        rfm_df['Action_Recommendation'] = rfm_df.apply(generate_action_recommendations, axis=1)
+        rfm_df['Priority_Level'] = rfm_df.apply(calculate_priority_level, axis=1)
         
         return rfm_df, behavioral_df
         
@@ -271,32 +356,99 @@ def detect_behavioral_changes(monthly_activity, customer_id):
     
     return behavioral_flags
 
-def calculate_segment_confidence(rfm_df):
+def calculate_refined_segment_confidence(rfm_df):
     """
-    Calculate confidence level for segment assignment based on statistical distance from segment boundaries
+    **REFINED** confidence calculation incorporating multiple factors
     """
     confidence_scores = []
     
     for _, row in rfm_df.iterrows():
-        # Calculate distance from decision boundaries
+        # Multi-dimensional confidence calculation
         scores = [row['R_Enhanced_Score'], row['F_Enhanced_Score'], row['M_Enhanced_Score']]
         
-        # Check how "clear cut" the segmentation is
-        # Higher variance in scores = lower confidence
-        score_std = np.std(scores)
+        # Score consistency (lower variance = higher confidence)
+        score_variance = np.var(scores)
+        consistency_factor = max(0, 100 - (score_variance * 25))
         
-        # Distance from neutral score (3)
+        # Distance from decision boundaries
         distance_from_neutral = np.mean([abs(s - 3) for s in scores])
+        boundary_factor = min(40, distance_from_neutral * 20)
         
-        # Confidence increases with distance from neutral and decreases with score variance
-        confidence = min(100.0, max(10.0, float((distance_from_neutral * 30) - (score_std * 20) + 50)))
-        confidence_scores.append(round(confidence))
+        # Data quality factors
+        frequency_factor = min(20, row['Frequency'] * 5)  # More orders = higher confidence
+        relationship_factor = min(20, row['Relationship_Days'] / 30)  # Longer relationship = higher confidence
+        health_factor = row['Customer_Health_Score'] / 5  # Higher health = higher confidence
+        
+        # Combined confidence score
+        confidence = (
+            consistency_factor * 0.30 +
+            boundary_factor * 0.25 +
+            frequency_factor * 0.20 +
+            relationship_factor * 0.15 +
+            health_factor * 0.10
+        )
+        
+        confidence_scores.append(round(min(100, max(10, confidence))))
     
     return confidence_scores
 
+def generate_action_recommendations(row):
+    """
+    Generate specific action recommendations based on customer segment and metrics
+    """
+    segment = row['Enhanced_Segment']
+    risk = row['Risk_Level']
+    health = row['Customer_Health_Score']
+    
+    recommendations = {
+        'Platinum Elite': 'Provide white-glove service, exclusive offerings, dedicated account manager',
+        'VIP Champions': 'Maintain premium service, offer loyalty rewards, prevent churn',
+        'Champions': 'Cross-sell/upsell, loyalty programs, referral incentives',
+        'Healthy High-Value': 'Nurture relationship, increase order frequency',
+        'High CLV Customers': 'Focus on retention, premium service levels',
+        'Loyal Customers': 'Reward loyalty, encourage larger orders',
+        'Big Spenders': 'Increase order frequency, volume discounts',
+        'New Big Spenders': 'Onboard properly, build relationship, ensure satisfaction',
+        'New Customers': 'Educational content, onboarding support, build trust',
+        'Growing Customers': 'Nurture growth, provide scaling solutions',
+        'High Risk Valuable': 'URGENT: Re-engagement campaign, personal outreach',
+        'At Risk Loyals': 'Win-back campaign, understand issues, special offers',
+        'Cannot Lose Them': 'PRIORITY: Immediate intervention, personal contact',
+        'Hibernating High Value': 'Reactivation campaign, new product introduction',
+        'Lost Customers': 'Win-back campaign, competitive analysis',
+        'Unhealthy Customers': 'Health assessment, service improvement',
+        'Potential Loyalists': 'Engagement programs, value demonstration',
+        'Promising Customers': 'Nurture growth, increase touchpoints',
+        'Developing Customers': 'Basic engagement, education, value creation'
+    }
+    
+    return recommendations.get(segment, 'Monitor and nurture relationship')
+
+def calculate_priority_level(row):
+    """
+    Calculate business priority level for customer management
+    """
+    segment = row['Enhanced_Segment']
+    risk = row['Risk_Level']
+    clv = row['Estimated_CLV']
+    health = row['Customer_Health_Score']
+    
+    # High priority segments
+    high_priority = ['Platinum Elite', 'VIP Champions', 'Champions', 'High Risk Valuable', 'Cannot Lose Them']
+    medium_priority = ['Healthy High-Value', 'High CLV Customers', 'At Risk Loyals', 'Hibernating High Value']
+    
+    if segment in high_priority or (risk == 'High' and clv > 1000):
+        return 'Critical'
+    elif segment in medium_priority or health < 50:
+        return 'High'
+    elif clv > 500 or health > 70:
+        return 'Medium'
+    else:
+        return 'Low'
+
 def create_behavioral_insights_summary(behavioral_df, rfm_df):
     """
-    Create summary insights from behavioral analysis
+    **REFINED** Create comprehensive insights from behavioral and RFM analysis
     """
     insights = []
     
@@ -317,12 +469,90 @@ def create_behavioral_insights_summary(behavioral_df, rfm_df):
         if len(freq_drops) > 0:
             insights.append(f"🔄 **Frequency Alert**: {len(freq_drops)} regular customers have stopped ordering completely")
     
-    # RFM insights
+    # **ENHANCED: RFM insights with new segments**
     if not rfm_df.empty:
+        platinum = len(rfm_df[rfm_df['Enhanced_Segment'] == 'Platinum Elite'])
         champions = len(rfm_df[rfm_df['Enhanced_Segment'] == 'Champions'])
+        high_risk_valuable = len(rfm_df[rfm_df['Enhanced_Segment'] == 'High Risk Valuable'])
         at_risk = len(rfm_df[rfm_df['Enhanced_Segment'] == 'At Risk Loyals'])
         lost = len(rfm_df[rfm_df['Enhanced_Segment'] == 'Lost Customers'])
+        critical_priority = len(rfm_df[rfm_df['Priority_Level'] == 'Critical'])
         
-        insights.append(f"🏆 **Champions**: {champions} customers | ⚠️ **At Risk**: {at_risk} customers | 💔 **Lost**: {lost} customers")
+        insights.append(f"💎 **Platinum Elite**: {platinum} | 🏆 **Champions**: {champions} | 🚨 **High Risk Valuable**: {high_risk_valuable}")
+        insights.append(f"⚠️ **At Risk**: {at_risk} | 💔 **Lost**: {lost} | 🔥 **Critical Priority**: {critical_priority} customers")
+        
+        # CLV insights
+        if 'Estimated_CLV' in rfm_df.columns:
+            avg_clv = rfm_df['Estimated_CLV'].mean()
+            high_clv_customers = len(rfm_df[rfm_df['Estimated_CLV'] > avg_clv * 2])
+            insights.append(f"💰 **High CLV Customers**: {high_clv_customers} customers (>{avg_clv*2:.0f} estimated value)")
+        
+        # Health insights
+        if 'Customer_Health_Score' in rfm_df.columns:
+            unhealthy = len(rfm_df[rfm_df['Customer_Health_Score'] < 40])
+            if unhealthy > 0:
+                insights.append(f"🏥 **Health Alert**: {unhealthy} customers have health scores below 40%")
     
     return insights
+
+def prepare_rfm_export_data(rfm_df, behavioral_df):
+    """
+    Prepare comprehensive RFM data for CSV export with business-friendly formatting
+    """
+    if rfm_df.empty:
+        return pd.DataFrame()
+    
+    # Create export-ready dataframe with clear column names
+    export_df = rfm_df.copy()
+    
+    # Rename columns for business users
+    column_mapping = {
+        'Receiver Code': 'Customer_ID',
+        'Customer Name': 'Customer_Name',
+        'City': 'City',
+        'Business Type': 'Business_Type',
+        'Recency': 'Days_Since_Last_Order',
+        'Frequency': 'Total_Orders',
+        'Monetary': 'Total_Weight_KG',
+        'Avg_Order_Value': 'Average_Order_Weight',
+        'Total_Pieces': 'Total_Pieces_Delivered',
+        'Return_Rate': 'Return_Rate_Percent',
+        'Estimated_CLV': 'Estimated_Customer_Lifetime_Value',
+        'Purchase_Velocity': 'Orders_Per_Month',
+        'Customer_Health_Score': 'Health_Score_Percent',
+        'Risk_Score': 'Risk_Score_0_100',
+        'Risk_Level': 'Risk_Level',
+        'Enhanced_Segment': 'Customer_Segment',
+        'Segment_Confidence': 'Segment_Confidence_Percent',
+        'Action_Recommendation': 'Recommended_Actions',
+        'Priority_Level': 'Business_Priority'
+    }
+    
+    # Apply column mapping
+    export_df = export_df.rename(columns=column_mapping)
+    
+    # Format numeric columns for business readability
+    if 'Health_Score_Percent' in export_df.columns:
+        export_df['Health_Score_Percent'] = export_df['Health_Score_Percent'].round(1)
+    if 'Return_Rate_Percent' in export_df.columns:
+        export_df['Return_Rate_Percent'] = export_df['Return_Rate_Percent'].round(2)
+    if 'Estimated_Customer_Lifetime_Value' in export_df.columns:
+        export_df['Estimated_Customer_Lifetime_Value'] = export_df['Estimated_Customer_Lifetime_Value'].round(2)
+    
+    # Add timestamp
+    export_df['Analysis_Date'] = datetime.now().strftime('%Y-%m-%d %H:%M')
+    
+    # Select key columns for export
+    key_columns = [
+        'Customer_ID', 'Customer_Name', 'City', 'Business_Type',
+        'Customer_Segment', 'Business_Priority', 'Segment_Confidence_Percent',
+        'Days_Since_Last_Order', 'Total_Orders', 'Total_Weight_KG',
+        'Health_Score_Percent', 'Risk_Level', 'Estimated_Customer_Lifetime_Value',
+        'Recommended_Actions', 'Analysis_Date'
+    ]
+    
+    # Filter to available columns
+    available_columns = [col for col in key_columns if col in export_df.columns]
+    export_df = export_df[available_columns]
+    
+    return export_df
